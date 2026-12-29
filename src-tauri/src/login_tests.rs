@@ -78,3 +78,13 @@ fn import_refuses_a_token_and_identity_of_different_accounts() {
     assert!(import(&store, &v).is_err());
     assert!(v.ids().unwrap().is_empty());
 }
+
+/// The id ends up in a `security -i` command line, where quotes and newlines are syntax.
+#[test]
+fn import_rejects_an_account_id_that_is_not_a_uuid() {
+    for bad in ["a\"b", "a\nb", "a b", "a:b", "", "index"] {
+        let v = vault(&[]);
+        assert!(import(&logged_in(bad, "fake"), &v).is_err(), "{bad:?}");
+        assert!(v.ids().unwrap().is_empty());
+    }
+}

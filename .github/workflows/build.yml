@@ -1,5 +1,8 @@
 name: build
 on: [push, pull_request]
+# The build needs to read the code and nothing else.
+permissions:
+  contents: read
 jobs:
   build:
     strategy:

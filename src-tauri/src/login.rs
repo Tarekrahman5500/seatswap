@@ -18,6 +18,11 @@ pub fn import<S: SecretStore>(store: &dyn ClaudeStore, vault: &Vault<S>) -> Resu
         .as_str()
         .ok_or_else(missing)?
         .to_string();
+    // It becomes a secret-store key and part of a `security -i` command line.
+    let plain = !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+    if !plain || id == "index" {
+        return Err(missing());
+    }
     // Mid-switch, or after an interrupted one, the two can name different accounts.
     if oauth_account["accountUuid"]
         .as_str()
