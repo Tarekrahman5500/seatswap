@@ -3,6 +3,7 @@
 mod model;
 mod rules;
 mod store;
+mod switch;
 mod usage;
 mod vault;
 
