@@ -34,6 +34,7 @@ To uninstall: untick **Connect to Claude Code**, remove the accounts, quit, and 
 ## How it behaves
 
 - All Claude Code sessions on a machine share one login, so they switch together.
+- An account you pick by hand, even above the threshold, is kept until it is completely full.
 - Usage is only known for the active account.
 - Switching before the limit is seamless. If one large request jumps straight to the limit, that session stops and you type `continue`.
 - On macOS a running session can use the old login for up to about a minute after a switch.
