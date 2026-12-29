@@ -259,3 +259,50 @@ fn a_login_changed_while_the_app_was_off_is_not_undone() {
     assert_eq!(again.tick(2_000), []);
     assert_eq!(again.active, "c");
 }
+
+/// b is at 96% and the user picks it anyway.
+fn picked_a_nearly_full_account() -> TestEngine {
+    let mut e = engine();
+    e.state.accounts[1].usage = report("s", 96.0, 50_000, 0).usage;
+    assert_eq!(e.switch_manual("b", 10), [switched("b")]);
+    e
+}
+
+#[test]
+fn a_nearly_full_account_picked_by_hand_stays() {
+    let mut e = picked_a_nearly_full_account();
+    assert_eq!(e.tick(500), []);
+    assert_eq!(e.on_report(&report("s", 97.0, 50_000, 600), 600), []);
+    assert_eq!(e.active, "b");
+}
+
+#[test]
+fn a_picked_account_is_left_once_it_is_really_full() {
+    let mut e = picked_a_nearly_full_account();
+    assert_eq!(
+        e.on_report(&report("s", 100.0, 50_000, 600), 600),
+        [switched("a")]
+    );
+    let mut e = picked_a_nearly_full_account();
+    assert_eq!(
+        e.on_event(&event(EventKind::RateLimit, 600), 600)[0],
+        switched("a")
+    );
+}
+
+#[test]
+fn automatic_switching_returns_after_the_picked_account_resets() {
+    let mut e = picked_a_nearly_full_account();
+    e.tick(60_000); // its windows have reset
+    let got = e.on_report(&report("s", 96.0, 90_000, 60_010), 60_010);
+    assert_eq!(got, [switched("a")]);
+}
+
+#[test]
+fn a_nearly_full_account_logged_in_by_hand_stays() {
+    let mut e = engine();
+    e.state.accounts[2].usage = report("s", 96.0, 50_000, 0).usage;
+    e.store = FakeStore::logged_in(&record("c", "fake-c"));
+    assert_eq!(e.tick(100), []);
+    assert_eq!(e.active, "c");
+}

@@ -29,6 +29,9 @@ pub struct State {
     /// Who was logged in when this was saved.
     #[serde(default)]
     pub active: String,
+    /// The user chose this nearly full account, so it is kept until really full.
+    #[serde(default)]
+    pub pinned: bool,
 }
 
 pub struct Engine<C: ClaudeStore, S: SecretStore> {
@@ -187,6 +190,7 @@ impl<C: ClaudeStore, S: SecretStore> Engine<C, S> {
         let effects = self.switch(id, now);
         if matches!(effects.first(), Some(Effect::Switched { .. })) {
             self.state.left_favourite = false;
+            self.pin(now);
         }
         effects
     }
@@ -232,6 +236,7 @@ impl<C: ClaudeStore, S: SecretStore> Engine<C, S> {
         self.last_switch = None;
         self.quiet_until = now + OLD_TOKEN_SECS;
         self.state.left_favourite = false;
+        self.pin(now);
         if let Some(account) = self.active_account() {
             account.needs_login = false;
             return Vec::new();
@@ -278,7 +283,34 @@ impl<C: ClaudeStore, S: SecretStore> Engine<C, S> {
         }
     }
 
+    fn pin(&mut self, now: u64) {
+        self.state.pinned = self.nearly_full(now);
+    }
+
+    /// Over the threshold but still usable.
+    fn nearly_full(&self, now: u64) -> bool {
+        let found = self.state.accounts.iter().find(|a| a.id == self.active);
+        let Some(a) =
+            found.filter(|a| !a.needs_login && a.exhausted_until.is_none_or(|t| t <= now))
+        else {
+            return false;
+        };
+        let windows = [&a.usage.five_hour, &a.usage.seven_day]
+            .into_iter()
+            .flatten();
+        let used = windows
+            .filter(|w| w.resets_at > now)
+            .map(|w| w.used_percentage)
+            .fold(0.0, f64::max);
+        used >= self.state.settings.threshold && used < 100.0
+    }
+
     fn apply(&mut self, now: u64) -> Vec<Effect> {
+        // Once it is full, or has room again, the normal rules take over.
+        self.state.pinned = self.state.pinned && self.nearly_full(now);
+        if self.state.pinned {
+            return Vec::new();
+        }
         let decision = decide(RuleInput {
             accounts: &self.state.accounts,
             active: &self.active,
