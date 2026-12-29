@@ -57,9 +57,6 @@ pub fn update(app: &AppHandle, accounts: &[AccountState], active: &str) {
     let current = accounts.iter().find(|a| a.id == active);
     let tip = current.map_or_else(|| "Claude Switcher".into(), line);
     let _ = tray.set_tooltip(Some(tip));
-    // Shown next to the icon on macOS and some Linux desktops.
-    let short = current.map(|a| a.email.split('@').next().unwrap_or_default().to_string());
-    let _ = tray.set_title(short);
 }
 
 fn line(a: &AccountState) -> String {

@@ -341,9 +341,15 @@ fn remove_account(app: AppHandle, id: String) -> Reply<()> {
 }
 
 #[tauri::command(async)]
-fn switch_account(app: AppHandle, id: String) {
+fn switch_account(app: AppHandle, id: String) -> Reply<()> {
     let effects = lock(&app.state::<App>().engine).switch_manual(&id, now());
+    let problem = effects.iter().find_map(|effect| match effect {
+        Effect::Failed(why) => Some(format!("Switch failed: {why}")),
+        Effect::ImportActive => Some("Import the current login first.".into()),
+        _ => None,
+    });
     publish(&app, effects);
+    problem.map_or(Ok(()), Err)
 }
 
 #[tauri::command(async)]
