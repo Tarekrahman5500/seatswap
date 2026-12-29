@@ -26,6 +26,9 @@ pub struct State {
     pub accounts: Vec<AccountState>,
     pub settings: Settings,
     pub left_favourite: bool,
+    /// Who was logged in when this was saved.
+    #[serde(default)]
+    pub active: String,
 }
 
 pub struct Engine<C: ClaudeStore, S: SecretStore> {
@@ -43,7 +46,7 @@ pub struct Engine<C: ClaudeStore, S: SecretStore> {
     /// When the stored login was last saved back.
     kept_at: u64,
     /// The problem already reported, so a timer does not repeat it.
-    reported: Option<Effect>,
+    reported: Vec<Effect>,
 }
 
 /// Events this soon after a switch may still come from the old token.
@@ -56,6 +59,7 @@ const DEFAULT_LIMIT_SECS: u64 = 5 * 3600;
 
 impl<C: ClaudeStore, S: SecretStore> Engine<C, S> {
     pub fn new(store: C, vault: Vault<S>, state: State) -> Result<Self, Error> {
+        let before = state.active.clone();
         let mut engine = Self {
             store,
             vault,
@@ -66,9 +70,13 @@ impl<C: ClaudeStore, S: SecretStore> Engine<C, S> {
             quiet_until: 0,
             asked_continue: false,
             kept_at: 0,
-            reported: None,
+            reported: Vec::new(),
         };
         engine.sync(None)?;
+        // A /login made while the app was off is the user's choice.
+        if !before.is_empty() && before != engine.active {
+            engine.state.left_favourite = false;
+        }
         Ok(engine)
     }
 
@@ -92,8 +100,9 @@ impl<C: ClaudeStore, S: SecretStore> Engine<C, S> {
             accounts.push(account);
         }
         self.state.accounts = accounts;
-        self.active = self.logged_in()?.unwrap_or_default();
-        self.reported = None;
+        let current = self.logged_in()?.unwrap_or_default();
+        self.set_active(current);
+        self.reported.clear();
         // Claude Code still holds the old login of an account signed in again.
         if added == Some(self.active.as_str()) {
             replace_login(&self.store, &self.vault, &self.active)?;
@@ -168,7 +177,7 @@ impl<C: ClaudeStore, S: SecretStore> Engine<C, S> {
     }
 
     pub fn switch_manual(&mut self, id: &str, now: u64) -> Vec<Effect> {
-        self.reported = None;
+        self.reported.clear();
         if id == self.active {
             // Only repairs a mismatch; usage tracking must not reset.
             let repaired = switch_to(&self.store, &self.vault, id);
@@ -200,6 +209,11 @@ impl<C: ClaudeStore, S: SecretStore> Engine<C, S> {
         effects
     }
 
+    fn set_active(&mut self, id: String) {
+        self.state.active = id.clone();
+        self.active = id;
+    }
+
     fn logged_in(&self) -> Result<Option<String>, Error> {
         let account = self.store.read_account()?;
         Ok(account.and_then(|a| a["accountUuid"].as_str().map(String::from)))
@@ -214,7 +228,7 @@ impl<C: ClaudeStore, S: SecretStore> Engine<C, S> {
             return Vec::new();
         }
         self.forget_usage_of_active();
-        self.active = id;
+        self.set_active(id);
         self.last_switch = None;
         self.quiet_until = now + OLD_TOKEN_SECS;
         self.state.left_favourite = false;
@@ -249,10 +263,10 @@ impl<C: ClaudeStore, S: SecretStore> Engine<C, S> {
     }
 
     fn once(&mut self, problem: Effect) -> Option<Effect> {
-        if self.reported.as_ref() == Some(&problem) {
+        if self.reported.contains(&problem) {
             return None;
         }
-        self.reported = Some(problem.clone());
+        self.reported.push(problem.clone());
         Some(problem)
     }
 
@@ -298,8 +312,8 @@ impl<C: ClaudeStore, S: SecretStore> Engine<C, S> {
                 self.last_switch = previous.map(|p| (now, p));
                 self.quiet_until = now + OLD_TOKEN_SECS;
                 self.asked_continue = false;
-                self.active = to.into();
-                self.reported = None;
+                self.set_active(to.into());
+                self.reported.clear();
                 vec![Effect::Switched { to: to.into() }]
             }
             Err(Error::UnknownActive) => self.once(Effect::ImportActive).into_iter().collect(),

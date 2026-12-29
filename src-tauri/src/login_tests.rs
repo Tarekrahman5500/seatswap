@@ -59,7 +59,7 @@ echo '{"oauthAccount":{"emailAddress":"n@example.com"}}' > "$CLAUDE_CONFIG_DIR/.
     let mut pending = Pending::start(start).unwrap();
     let temp = pending.store.config_dir.clone().unwrap();
     assert_eq!(
-        pending.url().unwrap(),
+        pending.url(std::time::Duration::from_secs(10)).unwrap(),
         "https://claude.ai/oauth/authorize?x=1"
     );
     pending.submit("new-id").unwrap();
@@ -87,4 +87,23 @@ fn import_rejects_an_account_id_that_is_not_a_uuid() {
         assert!(import(&logged_in(bad, "fake"), &v).is_err(), "{bad:?}");
         assert!(v.ids().unwrap().is_empty());
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_silent_claude_does_not_block_the_sign_in_forever() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("claude");
+    std::fs::write(&script, "#!/bin/sh\nexec sleep 30\n").unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let start = Start {
+        claude: &script,
+        home: dir.path().into(),
+        keychain: false,
+    };
+    let mut pending = Pending::start(start).unwrap();
+    let began = std::time::Instant::now();
+    assert!(pending.url(std::time::Duration::from_secs(1)).is_err());
+    assert!(began.elapsed().as_secs() < 10);
 }

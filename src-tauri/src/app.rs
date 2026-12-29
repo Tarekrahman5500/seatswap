@@ -1,6 +1,5 @@
 //! The running app: the engine, the 2 s poll loop and the window's commands.
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
@@ -18,6 +17,8 @@ use crate::vault::{OS_STORE, OsStore, Vault};
 use crate::{install, tray};
 
 const POLL: std::time::Duration = std::time::Duration::from_secs(2);
+const URL_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+const PROJECT_PAGE: &str = "https://github.com/Tarekrahman5500";
 const KEYCHAIN: bool = cfg!(target_os = "macos");
 
 pub struct App {
@@ -42,6 +43,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             get_state,
             add_start,
             add_submit,
+            add_cancel,
+            open_project_page,
             import_current,
             remove_account,
             switch_account,
@@ -182,46 +185,62 @@ fn all_full(earliest_reset: Option<u64>) -> String {
     }
 }
 
-fn json_files(dir: &Path) -> Vec<PathBuf> {
+trait Stamped {
+    fn at(&self) -> u64;
+}
+
+impl Stamped for Report {
+    fn at(&self) -> u64 {
+        self.at
+    }
+}
+
+impl Stamped for Event {
+    fn at(&self) -> u64 {
+        self.at
+    }
+}
+
+/// Reads and removes what the subcommands left, oldest first.
+fn take<T: serde::de::DeserializeOwned + Stamped>(dir: &Path) -> Vec<T> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
-    let paths = entries.flatten().map(|e| e.path());
-    paths
-        .filter(|p| p.extension().is_some_and(|x| x == "json"))
-        .collect()
-}
-
-fn read<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
-    serde_json::from_value(read_json(path).ok()?).ok()
+    let json = entries.flatten().map(|e| e.path());
+    let mut found: Vec<T> = json
+        .filter(|path| path.extension().is_some_and(|x| x == "json"))
+        .filter_map(|path| {
+            let value = read_json(&path)
+                .ok()
+                .and_then(|v| serde_json::from_value(v).ok());
+            let _ = std::fs::remove_file(path);
+            value
+        })
+        .collect();
+    found.sort_by_key(Stamped::at);
+    found
 }
 
 fn poll(app: AppHandle) {
     let shared = app.state::<App>();
     // Reports from before this run describe whoever was logged in then.
     let started = now();
-    let mut seen: HashMap<String, u64> = HashMap::new();
     let mut shown = String::new();
     loop {
         std::thread::sleep(POLL);
         let mut effects = finish_login(&app);
         {
             let mut engine = lock(&shared.engine);
-            for path in json_files(&shared.data.join("reports")) {
-                let Some(report) = read::<Report>(&path) else {
-                    continue;
-                };
-                let last = seen.get(&report.session_id).copied().unwrap_or(started);
-                if report.at > last {
-                    seen.insert(report.session_id.clone(), report.at);
+            // Older ones describe whoever was logged in before this run.
+            for report in take::<Report>(&shared.data.join("reports")) {
+                if report.at >= started {
                     effects.extend(engine.on_report(&report, now()));
                 }
             }
-            for path in json_files(&shared.data.join("events")) {
-                if let Some(event) = read::<Event>(&path).filter(|e| e.at >= started) {
+            for event in take::<Event>(&shared.data.join("events")) {
+                if event.at >= started {
                     effects.extend(engine.on_event(&event, now()));
                 }
-                let _ = std::fs::remove_file(path);
             }
             effects.extend(engine.tick(now()));
         }
@@ -266,6 +285,7 @@ struct View {
     settings: Settings,
     statusline_installed: bool,
     signing_in: bool,
+    version: &'static str,
 }
 
 type Reply<T> = Result<T, String>;
@@ -278,7 +298,7 @@ fn claude_settings(app: &App) -> PathBuf {
     app.home.join(".claude/settings.json")
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn get_state(app: Managed<App>) -> View {
     let installed = std::fs::read_to_string(claude_settings(&app))
         .is_ok_and(|s| s.contains("claude-switcher") && s.contains(" statusline"));
@@ -290,6 +310,7 @@ fn get_state(app: Managed<App>) -> View {
         settings: engine.state.settings.clone(),
         statusline_installed: installed,
         signing_in,
+        version: env!("CARGO_PKG_VERSION"),
     }
 }
 
@@ -303,12 +324,35 @@ fn add_start(app: Managed<App>) -> Reply<String> {
         keychain: KEYCHAIN,
     };
     let mut pending = Pending::start(start).map_err(text)?;
-    let url = pending.url().map_err(text)?;
+    let url = pending.url(URL_WAIT).map_err(text)?;
     *lock(&app.pending) = Some(pending);
     Ok(url)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
+fn add_cancel(app: Managed<App>) {
+    // Dropping it stops `claude` and removes the temporary login.
+    drop(lock(&app.pending).take());
+}
+
+/// The author's page, in the default browser. A fixed address: the window cannot choose it.
+#[tauri::command(async)]
+fn open_project_page() -> Reply<()> {
+    let (program, args): (&str, &[&str]) = if cfg!(target_os = "macos") {
+        ("open", &[])
+    } else if cfg!(windows) {
+        ("cmd", &["/C", "start", ""])
+    } else {
+        ("xdg-open", &[])
+    };
+    let opened = std::process::Command::new(program)
+        .args(args)
+        .arg(PROJECT_PAGE)
+        .spawn();
+    opened.map(drop).map_err(text)
+}
+
+#[tauri::command(async)]
 fn add_submit(app: Managed<App>, code: String) -> Reply<()> {
     match lock(&app.pending).as_mut() {
         Some(pending) => pending.submit(&code).map_err(text),
@@ -401,3 +445,7 @@ fn set_statusline(app: Managed<App>, on: bool) -> Reply<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "app_tests.rs"]
+mod app_tests;

@@ -84,6 +84,7 @@ async function refresh() {
   if (next === drawn) return;
   drawn = next;
   $("summary").textContent = summary(view);
+  $("version").textContent = `v${view.version}`;
   $("empty").hidden = view.accounts.length > 0;
   $("accounts").replaceChildren(...view.accounts.map((a) => row(a, view)));
   $("favourite").replaceChildren(
@@ -121,6 +122,8 @@ $("add").onclick = async () => {
 };
 $("threshold").oninput = showThreshold;
 $("copy").onclick = () => navigator.clipboard.writeText($("url").value);
+$("cancel").onclick = () => call("add_cancel").then(refresh);
+$("project").onclick = () => call("open_project_page");
 $("submit").onclick = () => call("add_submit", { code: $("code").value });
 $("import").onclick = () => call("import_current").then(refresh);
 for (const id of ["auto", "threshold", "favourite"]) $(id).onchange = saveSettings;

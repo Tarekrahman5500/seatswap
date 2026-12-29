@@ -3,6 +3,8 @@ name = "claude-switcher"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
+authors = ["Tarek Rahman"]
+repository = "https://github.com/Tarekrahman5500/claude-switcher"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

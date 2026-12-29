@@ -234,3 +234,28 @@ fn unreadable_record_does_not_stop_the_app() {
     assert_eq!(again.state.accounts.len(), 3);
     assert!(again.state.accounts[1].needs_login);
 }
+
+#[test]
+fn alternating_problems_are_each_reported_once() {
+    let mut e = engine();
+    let full = || Effect::AllFull {
+        earliest_reset: None,
+    };
+    assert!(e.once(full()).is_some());
+    assert!(e.once(Effect::ImportActive).is_some());
+    assert!(e.once(full()).is_none());
+    assert!(e.once(Effect::ImportActive).is_none());
+}
+
+#[test]
+fn a_login_changed_while_the_app_was_off_is_not_undone() {
+    let mut e = engine();
+    e.state.settings.favourite = Some("a".into());
+    e.on_report(&report("s", 99.0, 1_000, 10), 10); // app moves a -> b
+    assert!(e.state.left_favourite);
+    let records = e.vault.load("c").unwrap().unwrap();
+    let state = e.state.clone();
+    let mut again = Engine::new(FakeStore::logged_in(&records), e.vault, state).unwrap();
+    assert_eq!(again.tick(2_000), []);
+    assert_eq!(again.active, "c");
+}

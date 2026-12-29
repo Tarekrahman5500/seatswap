@@ -3,6 +3,7 @@
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, Stdio};
+use std::time::Duration;
 
 use crate::model::Error;
 use crate::store::{ClaudeStore, DiskStore};
@@ -88,18 +89,25 @@ impl Pending {
         }
     }
 
-    /// Blocks until the sign-in link is printed.
-    pub fn url(&mut self) -> Result<String, Error> {
+    /// Waits at most `limit` for the sign-in link.
+    pub fn url(&mut self, limit: Duration) -> Result<String, Error> {
         let missing = || Error::Invalid("claude auth login output".into());
-        let output = self.output.as_mut().ok_or_else(missing)?;
-        let mut line = String::new();
-        while output.read_line(&mut line)? > 0 {
-            if let Some(at) = line.find("https://") {
-                return Ok(line[at..].trim().to_string());
+        let mut output = self.output.take().ok_or_else(missing)?;
+        let (send, receive) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut line = String::new();
+            while output.read_line(&mut line).is_ok_and(|read| read > 0) {
+                if let Some(at) = line.find("https://") {
+                    let url = line[at..].trim().to_string();
+                    let _ = send.send((url, output));
+                    return;
+                }
+                line.clear();
             }
-            line.clear();
-        }
-        Err(missing())
+        });
+        let (url, output) = receive.recv_timeout(limit).map_err(|_| missing())?;
+        self.output = Some(output);
+        Ok(url)
     }
 
     /// The code shown by the sign-in page, if it shows one.

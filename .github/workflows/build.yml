@@ -19,4 +19,6 @@ jobs:
         with:
           node-version: 22
       - run: cargo test --manifest-path src-tauri/Cargo.toml
+      - if: runner.os == 'Linux'
+        run: cargo install cargo-audit --locked && cd src-tauri && cargo audit
       - run: npx --yes @tauri-apps/cli@2 build

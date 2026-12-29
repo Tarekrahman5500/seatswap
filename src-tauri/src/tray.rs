@@ -33,8 +33,12 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
             QUIT => app.exit(0),
             other => {
                 if let Some(id) = other.strip_prefix(ACCOUNT) {
-                    let effects = lock(&app.state::<App>().engine).switch_manual(id, now());
-                    publish(app, effects);
+                    // Off the UI thread: a switch can wait on locks and the keychain.
+                    let (app, id) = (app.clone(), id.to_string());
+                    std::thread::spawn(move || {
+                        let effects = lock(&app.state::<App>().engine).switch_manual(&id, now());
+                        publish(&app, effects);
+                    });
                 }
             }
         });

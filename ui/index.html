@@ -40,6 +40,7 @@
         <input id="code" autocomplete="off" spellcheck="false">
         <button id="submit" class="primary">Send</button>
       </div>
+      <button id="cancel" class="quiet">Cancel sign-in</button>
     </div>
   </section>
 
@@ -69,6 +70,16 @@
         <span>Connect to Claude Code<small>Adds a statusline and a hook to settings.json to read usage. Your own statusline keeps working.</small></span>
         <input type="checkbox" role="switch" id="statusline">
       </label>
+    </div>
+  </section>
+
+  <section aria-labelledby="h-about">
+    <h2 id="h-about">About</h2>
+    <div class="card pad about">
+      <p><strong>Claude Switcher</strong> <span id="version"></span></p>
+      <p>Made by Tarek Rahman, backend engineer (travel tech, GDS).</p>
+      <button id="project">github.com/Tarekrahman5500</button>
+      <p class="hint">Open source under the MIT licence. Not affiliated with Anthropic.</p>
     </div>
   </section>
 </main>
