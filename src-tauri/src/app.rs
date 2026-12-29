@@ -14,14 +14,14 @@ use crate::login::{Pending, Start, find_claude, import, sweep};
 use crate::model::{AccountState, Settings};
 use crate::store::{DiskStore, read_json, write_atomic};
 use crate::usage::Report;
-use crate::vault::{KeyringStore, Vault};
+use crate::vault::{OS_STORE, OsStore, Vault};
 use crate::{install, tray};
 
 const POLL: std::time::Duration = std::time::Duration::from_secs(2);
 const KEYCHAIN: bool = cfg!(target_os = "macos");
 
 pub struct App {
-    pub engine: Mutex<Engine<DiskStore, KeyringStore>>,
+    pub engine: Mutex<Engine<DiskStore, OsStore>>,
     pending: Mutex<Option<Pending>>,
     home: PathBuf,
     data: PathBuf,
@@ -101,7 +101,7 @@ fn load() -> Result<App, Box<dyn std::error::Error>> {
         config_dir: None,
         keychain: KEYCHAIN,
     };
-    let engine = Engine::new(store, Vault(KeyringStore), state)?;
+    let engine = Engine::new(store, Vault(OS_STORE), state)?;
     Ok(App {
         engine: Mutex::new(engine),
         pending: Mutex::new(None),

@@ -87,14 +87,14 @@ fn ids_keep_add_order() {
 #[test]
 #[ignore = "writes to the real secret store"]
 fn keyring_write() {
-    KeyringStore.set("self-test", "fake-value").unwrap();
+    OS_STORE.set("self-test", "fake-value").unwrap();
 }
 
 #[test]
 #[ignore = "run after keyring_write"]
 fn keyring_read() {
-    let got = KeyringStore.get("self-test");
-    KeyringStore.delete("self-test").unwrap();
+    let got = OS_STORE.get("self-test");
+    OS_STORE.delete("self-test").unwrap();
     assert_eq!(got.unwrap().as_deref(), Some("fake-value"));
 }
 
@@ -106,4 +106,19 @@ fn an_interrupted_save_keeps_the_old_record() {
     v.0.0.borrow_mut().insert("fail-after".into(), "1".into());
     assert!(v.save(&record("a", &"y".repeat(3000))).is_err());
     assert_eq!(v.load("a").unwrap(), Some(old));
+}
+
+// `security -w` prints non-ASCII values as hex, so this is the case that breaks.
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "writes a throwaway Keychain entry"]
+fn security_store_round_trips_any_text() {
+    let value = "é€ \"quoted\" ".repeat(40);
+    let key = "self-test";
+    let wrote = SecurityStore.set(key, &value);
+    let got = SecurityStore.get(key);
+    SecurityStore.delete(key).unwrap();
+    wrote.unwrap();
+    assert_eq!(got.unwrap(), Some(value));
+    assert_eq!(SecurityStore.get(key).unwrap(), None);
 }

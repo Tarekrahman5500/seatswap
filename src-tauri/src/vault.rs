@@ -23,9 +23,11 @@ pub struct Record {
 pub struct Vault<S: SecretStore>(pub S);
 
 /// Windows Credential Manager takes at most 2560 bytes (1280 UTF-16 units).
-const PART: usize = 1200;
+const PART: usize = 900;
 const INDEX: &str = "index";
-const SERVICE: &str = "claude-switcher";
+const SERVICE: &str = "claude-switcher-vault";
+#[cfg(target_os = "macos")]
+const NOT_FOUND: i32 = 44;
 
 impl<S: SecretStore> Vault<S> {
     /// Replaces a record with the same id.
@@ -127,19 +129,100 @@ fn invalid() -> Error {
     Error::Invalid("saved account".into())
 }
 
-/// The OS secret store.
+/// macOS: through the `security` tool, as Claude Code does for its own login. An entry made
+/// by the app itself asks for the password again after every update of an unsigned build.
+#[cfg(target_os = "macos")]
+pub type OsStore = SecurityStore;
+#[cfg(not(target_os = "macos"))]
+pub type OsStore = KeyringStore;
+
+#[cfg(target_os = "macos")]
+pub const OS_STORE: OsStore = SecurityStore;
+#[cfg(not(target_os = "macos"))]
+pub const OS_STORE: OsStore = KeyringStore;
+
+#[cfg(target_os = "macos")]
+pub struct SecurityStore;
+
+#[cfg(target_os = "macos")]
+impl SecurityStore {
+    fn run(args: &[&str]) -> Result<std::process::Output, Error> {
+        Ok(std::process::Command::new("security").args(args).output()?)
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl SecretStore for SecurityStore {
+    fn get(&self, key: &str) -> Result<Option<String>, Error> {
+        let out = Self::run(&["find-generic-password", "-a", key, "-s", SERVICE, "-w"])?;
+        if out.status.code() == Some(NOT_FOUND) {
+            return Ok(None);
+        }
+        if !out.status.success() {
+            return Err(Error::Secret("Keychain read failed".into()));
+        }
+        unhex(String::from_utf8_lossy(&out.stdout).trim()).map(Some)
+    }
+
+    /// Stored as hex, sent on stdin so the token never shows in the process list.
+    fn set(&self, key: &str, value: &str) -> Result<(), Error> {
+        use std::io::Write;
+        let hex: String = value.bytes().map(|b| format!("{b:02x}")).collect();
+        let command = format!("add-generic-password -U -a \"{key}\" -s \"{SERVICE}\" -w {hex}\n");
+        let mut child = std::process::Command::new("security")
+            .arg("-i")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()?;
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin.write_all(command.as_bytes())?;
+        }
+        child.wait()?;
+        // `security -i` can exit 0 after a failed command: read back.
+        if self.get(key)?.as_deref() != Some(value) {
+            return Err(Error::Secret("Keychain write failed".into()));
+        }
+        Ok(())
+    }
+
+    fn delete(&self, key: &str) -> Result<(), Error> {
+        let out = Self::run(&["delete-generic-password", "-a", key, "-s", SERVICE])?;
+        if out.status.success() || out.status.code() == Some(NOT_FOUND) {
+            return Ok(());
+        }
+        Err(Error::Secret("Keychain delete failed".into()))
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn unhex(text: &str) -> Result<String, Error> {
+    let byte = |i: usize| {
+        text.get(i..i + 2)
+            .and_then(|h| u8::from_str_radix(h, 16).ok())
+    };
+    let bytes: Option<Vec<u8>> = (0..text.len()).step_by(2).map(byte).collect();
+    bytes
+        .and_then(|b| String::from_utf8(b).ok())
+        .ok_or_else(invalid)
+}
+
+#[cfg(not(target_os = "macos"))]
 pub struct KeyringStore;
 
+#[cfg(not(target_os = "macos"))]
 impl KeyringStore {
     fn entry(key: &str) -> Result<keyring::Entry, Error> {
         keyring::Entry::new(SERVICE, key).map_err(secret)
     }
 }
 
+#[cfg(not(target_os = "macos"))]
 fn secret(e: keyring::Error) -> Error {
     Error::Secret(e.to_string())
 }
 
+#[cfg(not(target_os = "macos"))]
 impl SecretStore for KeyringStore {
     fn get(&self, key: &str) -> Result<Option<String>, Error> {
         match Self::entry(key)?.get_password() {
