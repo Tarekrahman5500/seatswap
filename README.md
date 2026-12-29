@@ -14,9 +14,9 @@ Not affiliated with or endorsed by Anthropic.
 
 | Platform | State |
 |---|---|
-| macOS (Apple silicon) | Built, tested and used |
-| Windows | Not run yet |
-| Linux | Not run yet. Needs a Secret Service (GNOME Keyring or KWallet) and an AppIndicator-capable tray |
+| macOS (Apple silicon) | Tests pass; accounts added and switched by hand. Automatic switching not yet confirmed in real use |
+| Windows | Never compiled or run |
+| Linux | Never compiled or run. Needs a Secret Service (GNOME Keyring or KWallet) and an AppIndicator-capable tray |
 
 ## Use
 
@@ -37,6 +37,7 @@ To uninstall: untick **Connect to Claude Code**, remove the accounts, quit, and 
 - Usage is only known for the active account.
 - Switching before the limit is seamless. If one large request jumps straight to the limit, that session stops and you type `continue`.
 - On macOS a running session can use the old login for up to about a minute after a switch.
+- On macOS, a very large Claude Code login (roughly over 3.5 KB, for example with many MCP server sign-ins) is written another way, and macOS may then ask for your password.
 - A Claude Code lock left untouched for 60 seconds is treated as abandoned. This is an assumption about Claude Code, not something verified.
 - The VS Code and JetBrains extensions have not been tried.
 

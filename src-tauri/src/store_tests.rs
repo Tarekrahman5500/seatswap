@@ -130,3 +130,24 @@ fn a_lock_left_long_ago_is_taken_over() {
     fs::File::open(&lock).unwrap().set_modified(old).unwrap();
     assert!(store.lock().is_ok());
 }
+
+/// Under the line limit of `security -i`, so no framework write and no prompt.
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "writes a throwaway Keychain entry"]
+fn keychain_takes_3kb_with_quotes_without_a_prompt() {
+    let (dir, mut store) = disk();
+    store.keychain = true;
+    store.config_dir = Some(dir.path().join(".claude"));
+    let value = json!({"accessToken": "abcdefgh\" \\$x".repeat(200)});
+    assert!(value.to_string().len() > 2500);
+    let wrote = store.write_oauth(&value);
+    let got = store.read_oauth();
+    let service = store.service();
+    assert_ne!(service, "Claude Code-credentials");
+    let _ = std::process::Command::new("security")
+        .args(["delete-generic-password", "-s", &service])
+        .output();
+    wrote.unwrap();
+    assert_eq!(got.unwrap(), Some(value));
+}

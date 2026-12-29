@@ -171,11 +171,13 @@ impl DiskStore {
     /// Sent on stdin so the token never shows in the process list.
     fn keychain_write(&self, secret: &str) -> Result<(), Error> {
         use std::io::Write;
+        // Quoted, not hex: hex doubles the size and the line is limited. JSON from
+        // `to_string` has no raw newline, so only these two characters need escaping.
+        let quoted = secret.replace('\\', "\\\\").replace('"', "\\\"");
         let command = format!(
-            "add-generic-password -U -a \"{}\" -s \"{}\" -X {}\n",
+            "add-generic-password -U -a \"{}\" -s \"{}\" -w \"{quoted}\"\n",
             user()?,
-            self.service(),
-            hex(secret.as_bytes())
+            self.service()
         );
         // `security -i` cuts long lines. Writing those through the framework keeps
         // the token off the command line; macOS may ask the user to allow it once.
