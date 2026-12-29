@@ -119,3 +119,14 @@ fn keychain_round_trip_over_5kb() {
     wrote.unwrap();
     assert_eq!(got.unwrap(), Some(big));
 }
+
+#[cfg(unix)]
+#[test]
+fn a_lock_left_long_ago_is_taken_over() {
+    let (dir, store) = disk();
+    let lock = dir.path().join(".claude/.storage-write.lock");
+    fs::create_dir(&lock).unwrap();
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(600);
+    fs::File::open(&lock).unwrap().set_modified(old).unwrap();
+    assert!(store.lock().is_ok());
+}

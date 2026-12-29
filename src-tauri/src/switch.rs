@@ -29,8 +29,10 @@ pub fn switch_to<S: SecretStore>(
         Some(oauth) => Some(save_back(vault, oauth)?),
         None => None,
     };
-    // Already active: the stored login is at least as new as ours.
+    // Already active: the stored login is at least as new as ours, but `oauthAccount`
+    // may name someone else after an interrupted switch.
     if previous.as_deref() == Some(target) {
+        store.write_account(&next.oauth_account)?;
         return Ok(previous);
     }
     store.write_oauth(&next.oauth)?;
@@ -41,6 +43,30 @@ pub fn switch_to<S: SecretStore>(
         return Err(e);
     }
     Ok(previous)
+}
+
+/// Saves the stored login to its account if it changed, so a rotated token is not lost.
+pub fn keep<S: SecretStore>(store: &dyn ClaudeStore, vault: &Vault<S>) -> Result<(), Error> {
+    let _locks = store.lock()?;
+    match store.read_oauth()? {
+        Some(oauth) => match save_back(vault, &oauth) {
+            Err(Error::UnknownActive) => Ok(()),
+            other => other.map(drop),
+        },
+        None => Ok(()),
+    }
+}
+
+/// Puts a fresh sign-in of the active account where Claude Code reads it.
+pub fn replace_login<S: SecretStore>(
+    store: &dyn ClaudeStore,
+    vault: &Vault<S>,
+    id: &str,
+) -> Result<(), Error> {
+    let _locks = store.lock()?;
+    let record = vault.load(id)?.ok_or(Error::UnknownAccount)?;
+    store.write_oauth(&record.oauth)?;
+    store.write_account(&record.oauth_account)
 }
 
 /// Run for a while after a switch: a session still holding the old login may refresh it.
@@ -81,8 +107,12 @@ fn owner(oauth: &Value) -> Option<&str> {
 fn save_back<S: SecretStore>(vault: &Vault<S>, oauth: &Value) -> Result<String, Error> {
     let id = owner(oauth).ok_or(Error::UnknownActive)?;
     let record = vault.load(id)?.ok_or(Error::UnknownActive)?;
-    let oauth = oauth.clone();
-    vault.save(&Record { oauth, ..record })?;
+    // Unchanged, or older than a later sign-in of the same account: keep ours.
+    let expiry = |v: &Value| v["expiresAt"].as_u64().unwrap_or(0);
+    if record.oauth != *oauth && expiry(oauth) >= expiry(&record.oauth) {
+        let oauth = oauth.clone();
+        vault.save(&Record { oauth, ..record })?;
+    }
     Ok(id.into())
 }
 

@@ -14,7 +14,15 @@ impl SecretStore for Fake {
         if value.encode_utf16().count() > 1200 {
             return Err(Error::Secret("too long".into()));
         }
-        self.0.borrow_mut().insert(key.into(), value.into());
+        let mut map = self.0.borrow_mut();
+        // "fail-after" = how many more writes succeed.
+        if let Some(left) = map.get("fail-after").and_then(|n| n.parse::<u32>().ok()) {
+            if left == 0 {
+                return Err(Error::Secret("interrupted".into()));
+            }
+            map.insert("fail-after".into(), (left - 1).to_string());
+        }
+        map.insert(key.into(), value.into());
         Ok(())
     }
     fn delete(&self, key: &str) -> Result<(), Error> {
@@ -60,7 +68,10 @@ fn remove_deletes_all_parts() {
     v.save(&record("a", &"x".repeat(5000))).unwrap();
     v.remove("a").unwrap();
     assert_eq!(v.load("a").unwrap(), None);
-    assert!(v.0.0.borrow().keys().all(|k| k.starts_with("index")));
+    assert!(
+        v.0.0.borrow().keys().all(|k| k.starts_with("index")),
+        "parts left"
+    );
 }
 
 #[test]
@@ -85,4 +96,14 @@ fn keyring_read() {
     let got = KeyringStore.get("self-test");
     KeyringStore.delete("self-test").unwrap();
     assert_eq!(got.unwrap().as_deref(), Some("fake-value"));
+}
+
+#[test]
+fn an_interrupted_save_keeps_the_old_record() {
+    let v = vault();
+    let old = record("a", &"x".repeat(3000));
+    v.save(&old).unwrap();
+    v.0.0.borrow_mut().insert("fail-after".into(), "1".into());
+    assert!(v.save(&record("a", &"y".repeat(3000))).is_err());
+    assert_eq!(v.load("a").unwrap(), Some(old));
 }

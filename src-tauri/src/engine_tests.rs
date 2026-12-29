@@ -62,7 +62,10 @@ fn report_over_threshold_switches_once() {
 fn report_and_rate_limit_together_switch_once() {
     let mut e = engine();
     e.on_report(&report("s", 100.0, 50_000, 10), 10);
-    assert_eq!(e.on_event(&event(EventKind::RateLimit, 10), 10), []);
+    // Switched already, but the session did stop: ask once to continue.
+    let got = e.on_event(&event(EventKind::RateLimit, 10), 10);
+    assert_eq!(got, [Effect::TypeContinue { at: 75 }]);
+    assert_eq!(e.on_event(&event(EventKind::RateLimit, 11), 11), []);
     assert_eq!(e.active, "b");
 }
 
@@ -156,4 +159,78 @@ fn all_full_is_reported_once() {
         }]
     );
     assert_eq!(e.tick(12), []);
+}
+
+#[test]
+fn relogin_of_active_account_reaches_claude_and_survives_a_switch() {
+    let mut e = engine();
+    e.vault.save(&record("a", "fresh")).unwrap(); // what a new sign-in stores
+    e.sync(Some("a")).unwrap();
+    assert_eq!(
+        e.store.oauth.borrow().as_ref().unwrap()["accessToken"],
+        "fresh"
+    );
+    e.switch_manual("b", 10);
+    assert_eq!(
+        e.vault.load("a").unwrap().unwrap().oauth["accessToken"],
+        "fresh"
+    );
+}
+
+#[test]
+fn choosing_the_active_account_keeps_tracking_its_usage() {
+    let mut e = engine();
+    e.on_report(&report("s", 40.0, 50_000, 10), 10);
+    assert_eq!(e.switch_manual("a", 20), []);
+    assert_eq!(
+        e.on_report(&report("s", 96.0, 50_000, 30), 30),
+        [switched("b")]
+    );
+}
+
+#[test]
+fn rotated_token_is_saved_without_a_switch() {
+    let mut e = engine();
+    e.store
+        .oauth
+        .borrow_mut()
+        .replace(record("a", "rotated").oauth);
+    e.tick(100);
+    assert_eq!(
+        e.vault.load("a").unwrap().unwrap().oauth["accessToken"],
+        "rotated"
+    );
+}
+
+#[test]
+fn another_accounts_numbers_are_ignored_after_a_restart() {
+    let mut e = engine();
+    e.on_report(&report("s", 96.0, 50_000, 10), 10);
+    let state = e.state.clone();
+    let mut again = Engine::new(e.store, e.vault, state).unwrap();
+    assert_eq!(again.on_report(&report("idle", 96.0, 50_000, 500), 500), []);
+    assert_eq!(again.active, "b");
+}
+
+#[test]
+fn manual_login_clears_needs_login_and_ignores_old_events() {
+    let mut e = engine();
+    e.state.accounts[2].needs_login = true;
+    e.store = FakeStore::logged_in(&record("c", "fake-c"));
+    assert_eq!(e.tick(100), []);
+    assert_eq!(e.on_event(&event(EventKind::AuthFailed, 110), 110), []);
+    assert!(!e.state.accounts[2].needs_login);
+}
+
+#[test]
+fn unreadable_record_does_not_stop_the_app() {
+    let e = engine();
+    e.vault
+        .0
+        .0
+        .borrow_mut()
+        .insert("b".into(), "garbage".into());
+    let again = Engine::new(e.store, e.vault, e.state.clone()).unwrap();
+    assert_eq!(again.state.accounts.len(), 3);
+    assert!(again.state.accounts[1].needs_login);
 }

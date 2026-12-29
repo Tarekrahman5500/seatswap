@@ -39,7 +39,7 @@ impl Tracker {
 }
 
 /// Both windows reset at the same times. One alone can coincide, as reset times are rounded.
-fn same_resets(a: &Usage, b: &Usage) -> bool {
+pub fn same_resets(a: &Usage, b: &Usage) -> bool {
     match (&a.five_hour, &a.seven_day, &b.five_hour, &b.seven_day) {
         (Some(a5), Some(a7), Some(b5), Some(b7)) => {
             a5.resets_at == b5.resets_at && a7.resets_at == b7.resets_at

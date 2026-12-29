@@ -5,12 +5,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
 use serde::Serialize;
-use tauri::{AppHandle, Manager, State as Managed, WindowEvent};
+use tauri::{AppHandle, Manager, RunEvent, State as Managed, WindowEvent};
 use tauri_plugin_notification::NotificationExt;
 
 use crate::cli::{Event, data_dir, now};
 use crate::engine::{Effect, Engine, State};
-use crate::login::{Pending, Start, find_claude, import};
+use crate::login::{Pending, Start, find_claude, import, sweep};
 use crate::model::{AccountState, Settings};
 use crate::store::{DiskStore, read_json, write_atomic};
 use crate::usage::Report;
@@ -67,7 +67,16 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 let _ = window.hide();
             }
         })
-        .run(tauri::generate_context!())?;
+        .build(tauri::generate_context!())?
+        .run(|app, event| {
+            if let RunEvent::Exit = event {
+                let shared = app.state::<App>();
+                // Wait for a switch in progress, so its locks are released.
+                let _engine = lock(&shared.engine);
+                // Stops a running sign-in and removes its temporary login.
+                drop(lock(&shared.pending).take());
+            }
+        });
     Ok(())
 }
 
@@ -81,8 +90,12 @@ fn load() -> Result<App, Box<dyn std::error::Error>> {
     let home = dirs::home_dir().ok_or("no home directory")?;
     let data = data_dir().ok_or("no data directory")?;
     std::fs::create_dir_all(&data)?;
-    let state: State =
-        serde_json::from_value(read_json(&data.join("state.json"))?).unwrap_or_default();
+    sweep(KEYCHAIN);
+    // A damaged file must not keep the app from starting.
+    let saved = read_json(&data.join("state.json")).ok();
+    let state: State = saved
+        .and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default();
     let store = DiskStore {
         home: home.clone(),
         config_dir: None,
@@ -125,9 +138,10 @@ pub fn publish(app: &AppHandle, effects: Vec<Effect>) {
     let shared = app.state::<App>();
     let (state, active) = {
         let engine = lock(&shared.engine);
+        // Under the lock, so two threads never write the same file at once.
+        save(&shared, &engine.state);
         (engine.state.clone(), engine.active.clone())
     };
-    save(&shared, &state);
     tray::update(app, &state.accounts, &active);
     let name = |id: &str| {
         let found = state.accounts.iter().find(|a| a.id == id);
@@ -230,13 +244,16 @@ fn finish_login(app: &AppHandle) -> Vec<Effect> {
     let Some(pending) = done else {
         return Vec::new();
     };
-    match pending.finish(&Vault(KeyringStore)) {
-        Ok(record) => {
-            notify(app, &format!("Added {}", record.email));
-            if let Err(e) = lock(&shared.engine).sync(Some(&record.id)) {
-                return vec![Effect::Failed(e.to_string())];
-            }
-        }
+    // Held over the save too: the account list must not change under it.
+    let added = {
+        let mut engine = lock(&shared.engine);
+        pending.finish(&engine.vault).and_then(|record| {
+            engine.sync(Some(&record.id))?;
+            Ok(record)
+        })
+    };
+    match added {
+        Ok(record) => notify(app, &format!("Added {}", record.email)),
         Err(e) => notify(app, &format!("Sign-in failed: {e}")),
     }
     Vec::new()
@@ -353,18 +370,28 @@ fn set_statusline(app: Managed<App>, on: bool) -> Reply<()> {
     };
     let mut engine = lock(&app.engine);
     let new = if on {
-        let exe = std::env::current_exe().map_err(text)?;
+        // An AppImage runs from a mount that is gone after exit.
+        let exe = match std::env::var_os("APPIMAGE") {
+            Some(image) => PathBuf::from(image),
+            None => std::env::current_exe().map_err(text)?,
+        };
         let (new, previous) = install::install(&current, &exe).map_err(text)?;
         if previous.is_some() {
             engine.state.settings.previous_statusline = previous;
         }
         new
     } else {
-        let previous = engine.state.settings.previous_statusline.take();
-        install::uninstall(&current, previous.as_deref()).map_err(text)?
+        let previous = engine.state.settings.previous_statusline.as_deref();
+        install::uninstall(&current, previous).map_err(text)?
     };
     // Saved before Claude Code can run the new statusline, which reads it.
     save(&app, &engine.state);
     std::fs::create_dir_all(app.home.join(".claude")).map_err(text)?;
-    write_atomic(&path, &new).map_err(text)
+    write_atomic(&path, &new).map_err(text)?;
+    // Forgotten only once the file has it back.
+    if !on {
+        engine.state.settings.previous_statusline = None;
+        save(&app, &engine.state);
+    }
+    Ok(())
 }

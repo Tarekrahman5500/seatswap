@@ -155,3 +155,25 @@ fn recheck_leaves_manual_login_alone() {
     );
     assert_eq!(store.oauth.borrow().clone(), Some(a().oauth));
 }
+
+#[test]
+fn switching_to_the_account_the_token_names_repairs_oauth_account() {
+    let v = vault(&[a(), b()]);
+    let store = FakeStore::logged_in(&a());
+    store.write_account(&b().oauth_account).unwrap();
+    switch_to(&store, &v, "a").unwrap();
+    assert_eq!(store.account.borrow().clone(), Some(a().oauth_account));
+}
+
+#[test]
+fn an_older_token_never_replaces_a_newer_saved_one() {
+    let with_expiry = |token: &str, expires: u64| {
+        let mut r = record("a", token);
+        r.oauth["expiresAt"] = json!(expires);
+        r
+    };
+    let v = vault(&[with_expiry("new", 200), b()]);
+    let store = FakeStore::logged_in(&with_expiry("dead", 100));
+    switch_to(&store, &v, "b").unwrap();
+    assert_eq!(token(&v, "a"), "new");
+}

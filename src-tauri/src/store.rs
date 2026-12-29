@@ -84,6 +84,11 @@ impl DirLock {
             match std::fs::create_dir(&path) {
                 Ok(()) => return Ok(Self(path)),
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    // Its owner died: Claude Code refreshes a lock it still holds.
+                    if age(&path).is_some_and(|age| age > STALE_LOCK) {
+                        let _ = std::fs::remove_dir(&path);
+                        continue;
+                    }
                     std::thread::sleep(std::time::Duration::from_millis(100));
                 }
                 Err(e) => return Err(e.into()),
@@ -92,6 +97,17 @@ impl DirLock {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         Err(Error::Locked(name.into_owned()))
     }
+}
+
+const STALE_LOCK: std::time::Duration = std::time::Duration::from_secs(60);
+
+fn age(path: &Path) -> Option<std::time::Duration> {
+    std::fs::metadata(path)
+        .ok()?
+        .modified()
+        .ok()?
+        .elapsed()
+        .ok()
 }
 
 impl Drop for DirLock {
@@ -241,9 +257,15 @@ pub fn write_atomic(path: &Path, content: &str) -> Result<(), Error> {
         let mode = std::fs::metadata(path).map_or(0o600, |m| m.permissions().mode() & 0o777);
         options.mode(mode);
     }
-    options.open(&tmp)?.write_all(content.as_bytes())?;
-    std::fs::rename(&tmp, path)?;
-    Ok(())
+    let written = options
+        .open(&tmp)
+        .and_then(|mut file| file.write_all(content.as_bytes()))
+        .and_then(|()| std::fs::rename(&tmp, path));
+    // The content may be a token: leave no copy behind.
+    if written.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    Ok(written?)
 }
 
 #[cfg(test)]

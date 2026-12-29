@@ -49,8 +49,10 @@ impl<S: SecretStore> Vault<S> {
         let mut ids = self.ids()?;
         ids.retain(|other| other != id);
         self.put_index(&ids)?;
-        for part in 0..self.parts(id)? {
-            self.0.delete(&format!("{id}:{part}"))?;
+        // Both generations: an interrupted save may have left the other one.
+        if let Ok(Some((_, count))) = self.pointer(id) {
+            self.drop_parts(id, 0, count)?;
+            self.drop_parts(id, 1, count)?;
         }
         self.0.delete(id)
     }
@@ -68,9 +70,11 @@ impl<S: SecretStore> Vault<S> {
         self.put(INDEX, &json)
     }
 
-    /// `key` holds the number of parts, `key:N` the parts.
+    /// `key` holds `generation:count`, `key:generation:N` the parts. New parts are written
+    /// beside the old ones and `key` last, so an interrupted save keeps the old value.
     fn put(&self, key: &str, value: &str) -> Result<(), Error> {
-        let old = self.parts(key)?;
+        let (old, old_count) = self.pointer(key)?.unwrap_or((0, 0));
+        let generation = 1 - old;
         let chars: Vec<char> = value.chars().collect();
         // A char is at most two UTF-16 units, so half the size always fits non-BMP text.
         let size = if value.len() == chars.len() {
@@ -80,32 +84,42 @@ impl<S: SecretStore> Vault<S> {
         };
         let chunks: Vec<String> = chars.chunks(size).map(|c| c.iter().collect()).collect();
         for (part, chunk) in chunks.iter().enumerate() {
-            self.0.set(&format!("{key}:{part}"), chunk)?;
+            self.0.set(&format!("{key}:{generation}:{part}"), chunk)?;
         }
-        self.0.set(key, &chunks.len().to_string())?;
-        for part in chunks.len()..old {
-            self.0.delete(&format!("{key}:{part}"))?;
-        }
-        Ok(())
+        self.0.set(key, &format!("{generation}:{}", chunks.len()))?;
+        self.drop_parts(key, old, old_count)
     }
 
     fn take(&self, key: &str) -> Result<Option<String>, Error> {
-        if self.0.get(key)?.is_none() {
+        let Some((generation, count)) = self.pointer(key)? else {
             return Ok(None);
-        }
+        };
         let mut value = String::new();
-        for part in 0..self.parts(key)? {
-            let chunk = self.0.get(&format!("{key}:{part}"))?;
+        for part in 0..count {
+            let chunk = self.0.get(&format!("{key}:{generation}:{part}"))?;
             value.push_str(&chunk.ok_or_else(invalid)?);
         }
         Ok(Some(value))
     }
 
-    fn parts(&self, key: &str) -> Result<usize, Error> {
-        match self.0.get(key)? {
-            Some(count) => count.parse().map_err(|_| invalid()),
-            None => Ok(0),
+    fn drop_parts(&self, key: &str, generation: usize, count: usize) -> Result<(), Error> {
+        for part in 0..count {
+            self.0.delete(&format!("{key}:{generation}:{part}"))?;
         }
+        Ok(())
+    }
+
+    fn pointer(&self, key: &str) -> Result<Option<(usize, usize)>, Error> {
+        let Some(text) = self.0.get(key)? else {
+            return Ok(None);
+        };
+        let parsed = text
+            .split_once(':')
+            .and_then(|(g, n)| Some((g.parse().ok()?, n.parse().ok()?)));
+        parsed
+            .filter(|(g, _)| *g <= 1)
+            .map(Some)
+            .ok_or_else(invalid)
     }
 }
 

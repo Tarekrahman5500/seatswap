@@ -66,3 +66,15 @@ echo '{"oauthAccount":{"emailAddress":"n@example.com"}}' > "$CLAUDE_CONFIG_DIR/.
     assert_eq!(pending.finish(&v).unwrap().id, "new-id");
     assert!(!temp.exists());
 }
+
+#[test]
+fn import_refuses_a_token_and_identity_of_different_accounts() {
+    let v = vault(&[]);
+    let store = logged_in("a", "fake-a");
+    store
+        .account
+        .borrow_mut()
+        .replace(json!({"accountUuid": "b"}));
+    assert!(import(&store, &v).is_err());
+    assert!(v.ids().unwrap().is_empty());
+}

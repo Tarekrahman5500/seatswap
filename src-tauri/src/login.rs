@@ -11,12 +11,20 @@ use crate::vault::{Record, SecretStore, Vault};
 /// Saves the login `store` holds now.
 pub fn import<S: SecretStore>(store: &dyn ClaudeStore, vault: &Vault<S>) -> Result<Record, Error> {
     let missing = || Error::Invalid("Claude login".into());
+    let _locks = store.lock()?;
     let oauth = store.read_oauth()?.ok_or_else(missing)?;
     let oauth_account = store.read_account()?.ok_or_else(missing)?;
     let id = oauth["accountUuid"]
         .as_str()
         .ok_or_else(missing)?
         .to_string();
+    // Mid-switch, or after an interrupted one, the two can name different accounts.
+    if oauth_account["accountUuid"]
+        .as_str()
+        .is_some_and(|named| named != id)
+    {
+        return Err(missing());
+    }
     let email = oauth_account["emailAddress"]
         .as_str()
         .unwrap_or(&id)
@@ -119,28 +127,49 @@ impl Drop for Pending {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
-        // Only the suffixed entry of the throwaway dir: the default login has no suffix.
-        if self.store.keychain && self.store.config_dir.is_some() {
-            let _ = Command::new("security")
-                .args(["delete-generic-password", "-s", &self.store.service()])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
-        }
-        if let Some(dir) = &self.store.config_dir {
-            let _ = std::fs::remove_dir_all(dir);
+        discard(&self.store);
+    }
+}
+
+const TEMP_PREFIX: &str = "claude-switcher-login-";
+
+/// Removes what a sign-in cut off by a crash left behind. Run only at startup.
+pub fn sweep(keychain: bool) {
+    let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if entry.file_name().to_string_lossy().starts_with(TEMP_PREFIX) {
+            let config_dir = Some(entry.path());
+            discard(&DiskStore {
+                home: PathBuf::new(),
+                config_dir,
+                keychain,
+            });
         }
     }
+}
+
+/// Only for a throwaway dir: its entry is suffixed, the default login's is not.
+fn discard(store: &DiskStore) {
+    let Some(dir) = &store.config_dir else {
+        return;
+    };
+    if store.keychain {
+        let _ = Command::new("security")
+            .args(["delete-generic-password", "-s", &store.service()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 fn temp_dir() -> Result<PathBuf, Error> {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
-    let dir = std::env::temp_dir().join(format!(
-        "claude-switcher-login-{}-{nanos}",
-        std::process::id()
-    ));
+    let dir = std::env::temp_dir().join(format!("{TEMP_PREFIX}{}-{nanos}", std::process::id()));
     let mut builder = std::fs::DirBuilder::new();
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
@@ -150,10 +179,11 @@ fn temp_dir() -> Result<PathBuf, Error> {
 
 /// A desktop app does not get the shell's `PATH`, so look in the usual places too.
 pub fn find_claude(home: &Path) -> Option<PathBuf> {
-    let name = if cfg!(windows) {
-        "claude.exe"
+    // npm installs are claude.cmd on Windows.
+    let names: &[&str] = if cfg!(windows) {
+        &["claude.exe", "claude.cmd"]
     } else {
-        "claude"
+        &["claude"]
     };
     let usual = [
         home.join(".local/bin"),
@@ -164,7 +194,7 @@ pub fn find_claude(home: &Path) -> Option<PathBuf> {
     usual
         .into_iter()
         .chain(std::env::split_paths(&path))
-        .map(|dir| dir.join(name))
+        .flat_map(|dir| names.iter().map(move |name| dir.join(name)))
         .find(|file| file.is_file())
 }
 

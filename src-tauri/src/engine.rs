@@ -3,11 +3,11 @@
 use serde::{Deserialize, Serialize};
 
 use crate::cli::{Event, EventKind};
-use crate::model::{AccountState, Error, Settings};
+use crate::model::{AccountState, Error, Settings, Usage};
 use crate::rules::{Decision, RuleInput, decide};
 use crate::store::ClaudeStore;
-use crate::switch::{recheck, switch_to};
-use crate::usage::{Report, Tracker};
+use crate::switch::{keep, recheck, replace_login, switch_to};
+use crate::usage::{Report, Tracker, same_resets};
 use crate::vault::{SecretStore, Vault};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -36,12 +36,20 @@ pub struct Engine<C: ClaudeStore, S: SecretStore> {
     tracker: Tracker,
     /// When and from which account the last switch was.
     last_switch: Option<(u64, String)>,
+    /// Events before this may belong to the login in use until now.
+    quiet_until: u64,
+    /// Whether the user was asked to type "continue" since the last switch.
+    asked_continue: bool,
+    /// When the stored login was last saved back.
+    kept_at: u64,
     /// The problem already reported, so a timer does not repeat it.
     reported: Option<Effect>,
 }
 
 /// Events this soon after a switch may still come from the old token.
 const OLD_TOKEN_SECS: u64 = 65;
+/// How often the stored login is checked for a rotated token.
+const KEEP_SECS: u64 = 60;
 /// How long an old session may still write the previous login back.
 const RECHECK_SECS: u64 = 120;
 const DEFAULT_LIMIT_SECS: u64 = 5 * 3600;
@@ -55,6 +63,9 @@ impl<C: ClaudeStore, S: SecretStore> Engine<C, S> {
             active: String::new(),
             tracker: Tracker::default(),
             last_switch: None,
+            quiet_until: 0,
+            asked_continue: false,
+            kept_at: 0,
             reported: None,
         };
         engine.sync(None)?;
@@ -65,12 +76,16 @@ impl<C: ClaudeStore, S: SecretStore> Engine<C, S> {
     pub fn sync(&mut self, added: Option<&str>) -> Result<(), Error> {
         let mut accounts = Vec::new();
         for id in self.vault.ids()? {
-            let Some(record) = self.vault.load(&id)? else {
-                continue;
-            };
             let known = self.state.accounts.iter().find(|a| a.id == id);
             let mut account = known.cloned().unwrap_or_default();
-            (account.id, account.email) = (record.id, record.email);
+            account.id = id.clone();
+            match self.vault.load(&id) {
+                Ok(Some(record)) => account.email = record.email,
+                Ok(None) => continue,
+                // Keep it listed, so the user can sign in again or remove it.
+                Err(Error::Invalid(_)) => account.needs_login = true,
+                Err(e) => return Err(e),
+            }
             if added == Some(account.id.as_str()) {
                 account.needs_login = false;
             }
@@ -79,11 +94,15 @@ impl<C: ClaudeStore, S: SecretStore> Engine<C, S> {
         self.state.accounts = accounts;
         self.active = self.logged_in()?.unwrap_or_default();
         self.reported = None;
+        // Claude Code still holds the old login of an account signed in again.
+        if added == Some(self.active.as_str()) {
+            replace_login(&self.store, &self.vault, &self.active)?;
+        }
         Ok(())
     }
 
     pub fn on_report(&mut self, report: &Report, now: u64) -> Vec<Effect> {
-        let mut effects = self.follow_login();
+        let mut effects = self.follow_login(now);
         let usage = self.tracker.accept(report);
         // Written before the switch, so it is the previous account's.
         let old = self
@@ -93,6 +112,9 @@ impl<C: ClaudeStore, S: SecretStore> Engine<C, S> {
         let (Some(usage), false) = (usage, old) else {
             return effects;
         };
+        if self.belongs_to_another(&usage) {
+            return effects;
+        }
         if let Some(account) = self.active_account() {
             account.usage = usage;
         }
@@ -101,11 +123,16 @@ impl<C: ClaudeStore, S: SecretStore> Engine<C, S> {
     }
 
     pub fn on_event(&mut self, event: &Event, now: u64) -> Vec<Effect> {
-        let mut effects = self.follow_login();
-        if self
-            .since_switch(now)
-            .is_some_and(|secs| secs < OLD_TOKEN_SECS)
-        {
+        let mut effects = self.follow_login(now);
+        if now < self.quiet_until {
+            // The session did stop, even if a report already made us switch.
+            let switched = self.last_switch.is_some();
+            if event.kind == EventKind::RateLimit && switched && !self.asked_continue {
+                self.asked_continue = true;
+                effects.push(Effect::TypeContinue {
+                    at: self.quiet_until,
+                });
+            }
             return effects;
         }
         let threshold = self.state.settings.threshold;
@@ -130,6 +157,7 @@ impl<C: ClaudeStore, S: SecretStore> Engine<C, S> {
                 let switched = matches!(switching.first(), Some(Effect::Switched { .. }));
                 effects.extend(switching);
                 if switched {
+                    self.asked_continue = true;
                     effects.push(Effect::TypeContinue {
                         at: now + OLD_TOKEN_SECS,
                     });
@@ -141,6 +169,12 @@ impl<C: ClaudeStore, S: SecretStore> Engine<C, S> {
 
     pub fn switch_manual(&mut self, id: &str, now: u64) -> Vec<Effect> {
         self.reported = None;
+        if id == self.active {
+            // Only repairs a mismatch; usage tracking must not reset.
+            let repaired = switch_to(&self.store, &self.vault, id);
+            let failed = repaired.err().map(|e| Effect::Failed(e.to_string()));
+            return failed.and_then(|f| self.once(f)).into_iter().collect();
+        }
         let effects = self.switch(id, now);
         if matches!(effects.first(), Some(Effect::Switched { .. })) {
             self.state.left_favourite = false;
@@ -149,7 +183,13 @@ impl<C: ClaudeStore, S: SecretStore> Engine<C, S> {
     }
 
     pub fn tick(&mut self, now: u64) -> Vec<Effect> {
-        let mut effects = self.follow_login();
+        let mut effects = self.follow_login(now);
+        if now.saturating_sub(self.kept_at) >= KEEP_SECS {
+            self.kept_at = now;
+            if let Err(e) = keep(&self.store, &self.vault) {
+                effects.extend(self.once(Effect::Failed(e.to_string())));
+            }
+        }
         if let Some((at, previous)) = self.last_switch.clone()
             && now.saturating_sub(at) < RECHECK_SECS
             && let Err(e) = recheck(&self.store, &self.vault, &self.active, &previous)
@@ -166,7 +206,7 @@ impl<C: ClaudeStore, S: SecretStore> Engine<C, S> {
     }
 
     /// Notices a `/login` done by hand.
-    fn follow_login(&mut self) -> Vec<Effect> {
+    fn follow_login(&mut self, now: u64) -> Vec<Effect> {
         let Ok(Some(id)) = self.logged_in() else {
             return Vec::new();
         };
@@ -176,8 +216,10 @@ impl<C: ClaudeStore, S: SecretStore> Engine<C, S> {
         self.forget_usage_of_active();
         self.active = id;
         self.last_switch = None;
+        self.quiet_until = now + OLD_TOKEN_SECS;
         self.state.left_favourite = false;
-        if self.active_account().is_some() {
+        if let Some(account) = self.active_account() {
+            account.needs_login = false;
             return Vec::new();
         }
         self.once(Effect::ImportActive).into_iter().collect()
@@ -193,10 +235,17 @@ impl<C: ClaudeStore, S: SecretStore> Engine<C, S> {
         self.state.accounts.iter_mut().find(|a| &a.id == active)
     }
 
-    fn since_switch(&self, now: u64) -> Option<u64> {
-        self.last_switch
-            .as_ref()
-            .map(|(at, _)| now.saturating_sub(*at))
+    /// An idle session can repeat another account's numbers, also after a restart.
+    fn belongs_to_another(&self, usage: &Usage) -> bool {
+        let matches = |a: &&AccountState| same_resets(&a.usage, usage);
+        let mine = |a: &&AccountState| a.id == self.active;
+        !self.state.accounts.iter().filter(mine).any(|a| matches(&a))
+            && self
+                .state
+                .accounts
+                .iter()
+                .filter(|a| !mine(a))
+                .any(|a| matches(&a))
     }
 
     fn once(&mut self, problem: Effect) -> Option<Effect> {
@@ -239,6 +288,8 @@ impl<C: ClaudeStore, S: SecretStore> Engine<C, S> {
             Ok(previous) => {
                 self.forget_usage_of_active();
                 self.last_switch = previous.map(|p| (now, p));
+                self.quiet_until = now + OLD_TOKEN_SECS;
+                self.asked_continue = false;
                 self.active = to.into();
                 self.reported = None;
                 vec![Effect::Switched { to: to.into() }]

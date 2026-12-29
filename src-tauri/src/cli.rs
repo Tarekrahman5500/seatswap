@@ -77,10 +77,12 @@ fn write(dir: PathBuf, name: &str, value: &impl Serialize) -> Result<(), Error> 
 fn chain(command: &str, stdin: &str) -> Vec<u8> {
     use std::io::Write;
     use std::process::{Command, Stdio};
-    let (shell, flag) = if cfg!(windows) {
-        ("cmd", "/C")
-    } else {
-        ("sh", "-c")
+    // Claude Code uses bash on Windows when there is one, so do the same.
+    let bash = cfg!(windows) && Command::new("bash").arg("--version").output().is_ok();
+    let (shell, flag) = match (cfg!(windows), bash) {
+        (true, false) => ("cmd", "/C"),
+        (true, true) => ("bash", "-c"),
+        _ => ("sh", "-c"),
     };
     let child = Command::new(shell)
         .args([flag, command])
