@@ -2,6 +2,7 @@
 
 mod cli;
 mod install;
+mod login;
 mod model;
 mod rules;
 mod store;

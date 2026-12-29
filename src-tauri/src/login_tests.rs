@@ -1,0 +1,68 @@
+use super::*;
+use crate::switch::switch_tests::{FakeStore, vault};
+use crate::vault::vault_tests::record;
+use serde_json::json;
+
+fn logged_in(id: &str, token: &str) -> FakeStore {
+    let mut r = record(id, token);
+    r.oauth_account = json!({"accountUuid": id, "emailAddress": format!("{id}@example.com")});
+    FakeStore::logged_in(&r)
+}
+
+#[test]
+fn import_saves_uuid_and_email() {
+    let v = vault(&[]);
+    let r = import(&logged_in("a", "fake-a"), &v).unwrap();
+    assert_eq!((r.id.as_str(), r.email.as_str()), ("a", "a@example.com"));
+    assert_eq!(v.load("a").unwrap(), Some(r));
+}
+
+#[test]
+fn import_without_login_is_an_error() {
+    let v = vault(&[]);
+    assert!(import(&FakeStore::default(), &v).is_err());
+    assert!(v.ids().unwrap().is_empty());
+}
+
+#[test]
+fn reimport_keeps_position_and_replaces_token() {
+    let v = vault(&[record("a", "old"), record("b", "fake-b")]);
+    import(&logged_in("a", "new"), &v).unwrap();
+    assert_eq!(v.ids().unwrap(), ["a", "b"]);
+    assert_eq!(v.load("a").unwrap().unwrap().oauth["accessToken"], "new");
+}
+
+/// A stand-in for `claude auth login` that writes what the real one writes.
+#[cfg(unix)]
+#[test]
+fn pending_login_saves_the_account_and_removes_its_dir() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("claude");
+    std::fs::write(
+        &script,
+        r#"#!/bin/sh
+echo "visit: https://claude.ai/oauth/authorize?x=1"
+read code
+printf '{"claudeAiOauth":{"accountUuid":"%s"}}' "$code" > "$CLAUDE_CONFIG_DIR/.credentials.json"
+echo '{"oauthAccount":{"emailAddress":"n@example.com"}}' > "$CLAUDE_CONFIG_DIR/.claude.json"
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let v = vault(&[]);
+    let start = Start {
+        claude: &script,
+        home: dir.path().into(),
+        keychain: false,
+    };
+    let mut pending = Pending::start(start).unwrap();
+    let temp = pending.store.config_dir.clone().unwrap();
+    assert_eq!(
+        pending.url().unwrap(),
+        "https://claude.ai/oauth/authorize?x=1"
+    );
+    pending.submit("new-id").unwrap();
+    assert_eq!(pending.finish(&v).unwrap().id, "new-id");
+    assert!(!temp.exists());
+}
