@@ -4,6 +4,7 @@ mod model;
 mod rules;
 mod store;
 mod usage;
+mod vault;
 
 fn main() {
     if let Err(e) = tauri::Builder::default().run(tauri::generate_context!()) {
