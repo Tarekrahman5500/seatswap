@@ -1,0 +1,159 @@
+use super::*;
+use crate::model::{Usage, Window};
+use crate::switch::switch_tests::{FakeStore, vault};
+use crate::vault::vault_tests::{Fake, record};
+
+type TestEngine = Engine<FakeStore, Fake>;
+
+/// Accounts a, b, c; a is logged in.
+fn engine() -> TestEngine {
+    let records = [
+        record("a", "fake-a"),
+        record("b", "fake-b"),
+        record("c", "fake-c"),
+    ];
+    let store = FakeStore::logged_in(&records[0]);
+    Engine::new(store, vault(&records), State::default()).unwrap()
+}
+
+fn report(session: &str, used: f64, reset: u64, at: u64) -> Report {
+    let window = |resets_at| {
+        Some(Window {
+            used_percentage: used,
+            resets_at,
+        })
+    };
+    let usage = Usage {
+        five_hour: window(reset),
+        seven_day: window(reset + 1),
+    };
+    Report {
+        session_id: session.into(),
+        usage,
+        at,
+    }
+}
+
+fn event(kind: EventKind, at: u64) -> Event {
+    Event {
+        session_id: "s".into(),
+        kind,
+        at,
+    }
+}
+
+fn switched(to: &str) -> Effect {
+    Effect::Switched { to: to.into() }
+}
+
+#[test]
+fn report_over_threshold_switches_once() {
+    let mut e = engine();
+    assert_eq!(
+        e.on_report(&report("s", 96.0, 50_000, 10), 10),
+        [switched("b")]
+    );
+    assert_eq!(e.on_report(&report("s", 96.0, 50_000, 20), 20), []);
+    assert_eq!(e.tick(30), []);
+    assert_eq!(e.active, "b");
+}
+
+#[test]
+fn report_and_rate_limit_together_switch_once() {
+    let mut e = engine();
+    e.on_report(&report("s", 100.0, 50_000, 10), 10);
+    assert_eq!(e.on_event(&event(EventKind::RateLimit, 10), 10), []);
+    assert_eq!(e.active, "b");
+}
+
+#[test]
+fn rate_limit_asks_to_continue_after_65s() {
+    let mut e = engine();
+    let got = e.on_event(&event(EventKind::RateLimit, 100), 100);
+    assert_eq!(got, [switched("b"), Effect::TypeContinue { at: 165 }]);
+}
+
+#[test]
+fn rate_limit_at_80_percent_still_switches() {
+    let mut e = engine();
+    e.on_report(&report("s", 80.0, 50_000, 10), 10);
+    let got = e.on_event(&event(EventKind::RateLimit, 20), 20);
+    assert_eq!(got[0], switched("b"));
+    assert_eq!(e.state.accounts[0].exhausted_until, Some(20 + 5 * 3600));
+}
+
+#[test]
+fn event_30s_after_switch_does_not_mark_new_account() {
+    let mut e = engine();
+    e.on_event(&event(EventKind::RateLimit, 100), 100);
+    assert_eq!(e.on_event(&event(EventKind::RateLimit, 130), 130), []);
+    assert_eq!(e.on_event(&event(EventKind::AuthFailed, 130), 130), []);
+    let b = &e.state.accounts[1];
+    assert_eq!((b.needs_login, b.exhausted_until), (false, None));
+}
+
+#[test]
+fn auth_failure_marks_needs_login_and_moves_on() {
+    let mut e = engine();
+    let got = e.on_event(&event(EventKind::AuthFailed, 100), 100);
+    assert_eq!(got, [Effect::NeedsLogin("a".into()), switched("b")]);
+    assert!(e.state.accounts[0].needs_login);
+    e.sync(Some("a")).unwrap();
+    assert!(!e.state.accounts[0].needs_login);
+}
+
+#[test]
+fn manual_switch_is_not_reverted() {
+    let mut e = engine();
+    e.state.settings.favourite = Some("a".into());
+    assert_eq!(e.switch_manual("c", 10), [switched("c")]);
+    assert_eq!(e.tick(500), []);
+    assert_eq!(e.active, "c");
+}
+
+#[test]
+fn returns_to_favourite_after_its_reset() {
+    let mut e = engine();
+    e.state.settings.favourite = Some("a".into());
+    e.on_report(&report("s", 99.0, 1_000, 10), 10);
+    assert_eq!(e.active, "b");
+    assert_eq!(e.tick(2_000), [switched("a")]);
+}
+
+#[test]
+fn unknown_active_asks_to_import_once() {
+    let mut e = engine();
+    let stranger = record("z", "fake-z");
+    e.store = FakeStore::logged_in(&stranger);
+    assert_eq!(e.tick(10), [Effect::ImportActive]);
+    assert_eq!(e.tick(12), []);
+    assert_eq!(e.active, "z");
+}
+
+#[test]
+fn manual_slash_login_resets_attribution() {
+    let mut e = engine();
+    let a_report = report("s", 40.0, 50_000, 10);
+    e.on_report(&a_report, 10);
+    e.store = FakeStore::logged_in(&record("c", "fake-c"));
+    e.tick(20);
+    // The same numbers again are account a's, not c's.
+    e.on_report(&Report { at: 30, ..a_report }, 30);
+    assert_eq!(e.active, "c");
+    assert_eq!(e.state.accounts[2].usage, Usage::default());
+}
+
+#[test]
+fn all_full_is_reported_once() {
+    let mut e = engine();
+    for a in &mut e.state.accounts {
+        a.exhausted_until = Some(9_000);
+    }
+    assert_eq!(
+        e.tick(10),
+        [Effect::AllFull {
+            earliest_reset: Some(9_000)
+        }]
+    );
+    assert_eq!(e.tick(12), []);
+}
