@@ -135,7 +135,8 @@ const TEMP_PREFIX: &str = "claude-switcher-login-";
 
 /// Removes what a sign-in cut off by a crash left behind. Run only at startup.
 pub fn sweep(keychain: bool) {
-    let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) else {
+    let temp = real_path(std::env::temp_dir()).unwrap_or_else(|_| std::env::temp_dir());
+    let Ok(entries) = std::fs::read_dir(temp) else {
         return;
     };
     for entry in entries.flatten() {
@@ -174,7 +175,16 @@ fn temp_dir() -> Result<PathBuf, Error> {
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
     builder.create(&dir)?;
-    Ok(dir)
+    real_path(dir)
+}
+
+/// macOS temp is behind a symlink, and the Keychain name hashes the path text.
+/// Not on Windows, where this adds a `\\?\` prefix.
+fn real_path(path: PathBuf) -> Result<PathBuf, Error> {
+    if cfg!(unix) {
+        return Ok(std::fs::canonicalize(path)?);
+    }
+    Ok(path)
 }
 
 /// A desktop app does not get the shell's `PATH`, so look in the usual places too.

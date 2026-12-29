@@ -6,7 +6,7 @@
   "build": { "frontendDist": "../ui" },
   "app": {
     "withGlobalTauri": true,
-    "windows": [{ "title": "Claude Switcher", "width": 520, "height": 640 }],
+    "windows": [{ "title": "Claude Switcher", "width": 520, "height": 640, "minWidth": 380, "minHeight": 420 }],
     "security": { "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'" }
   },
   "bundle": {

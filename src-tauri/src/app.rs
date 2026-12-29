@@ -353,7 +353,7 @@ fn set_settings(app: AppHandle, favourite: Option<String>, threshold: f64, auto_
         let mut engine = lock(&shared.engine);
         let settings = &mut engine.state.settings;
         settings.favourite = favourite;
-        settings.threshold = threshold.clamp(50.0, 100.0);
+        settings.threshold = threshold.clamp(1.0, 100.0);
         settings.auto_switch = auto_switch;
     }
     publish(&app, Vec::new());

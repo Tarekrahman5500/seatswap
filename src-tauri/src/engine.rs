@@ -187,14 +187,14 @@ impl<C: ClaudeStore, S: SecretStore> Engine<C, S> {
         if now.saturating_sub(self.kept_at) >= KEEP_SECS {
             self.kept_at = now;
             if let Err(e) = keep(&self.store, &self.vault) {
-                effects.extend(self.once(Effect::Failed(e.to_string())));
+                effects.extend(self.background_failure(e));
             }
         }
         if let Some((at, previous)) = self.last_switch.clone()
             && now.saturating_sub(at) < RECHECK_SECS
             && let Err(e) = recheck(&self.store, &self.vault, &self.active, &previous)
         {
-            effects.extend(self.once(Effect::Failed(e.to_string())));
+            effects.extend(self.background_failure(e));
         }
         effects.extend(self.apply(now));
         effects
@@ -254,6 +254,14 @@ impl<C: ClaudeStore, S: SecretStore> Engine<C, S> {
         }
         self.reported = Some(problem.clone());
         Some(problem)
+    }
+
+    /// Nobody asked for this work, and a briefly held lock clears by the next tick.
+    fn background_failure(&mut self, e: Error) -> Option<Effect> {
+        match e {
+            Error::Locked(_) => None,
+            e => self.once(Effect::Failed(e.to_string())),
+        }
     }
 
     fn apply(&mut self, now: u64) -> Vec<Effect> {
