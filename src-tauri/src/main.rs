@@ -2,6 +2,7 @@
 
 mod model;
 mod rules;
+mod usage;
 
 fn main() {
     if let Err(e) = tauri::Builder::default().run(tauri::generate_context!()) {
