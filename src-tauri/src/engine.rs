@@ -150,12 +150,11 @@ impl<C: ClaudeStore, S: SecretStore> Engine<C, S> {
 
     pub fn tick(&mut self, now: u64) -> Vec<Effect> {
         let mut effects = self.follow_login();
-        if let Some((at, previous)) = self.last_switch.clone() {
-            if now.saturating_sub(at) < RECHECK_SECS {
-                if let Err(e) = recheck(&self.store, &self.vault, &self.active, &previous) {
-                    effects.extend(self.once(Effect::Failed(e.to_string())));
-                }
-            }
+        if let Some((at, previous)) = self.last_switch.clone()
+            && now.saturating_sub(at) < RECHECK_SECS
+            && let Err(e) = recheck(&self.store, &self.vault, &self.active, &previous)
+        {
+            effects.extend(self.once(Effect::Failed(e.to_string())));
         }
         effects.extend(self.apply(now));
         effects

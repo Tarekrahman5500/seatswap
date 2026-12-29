@@ -1,4 +1,43 @@
 <!doctype html>
+<html lang="en">
+<head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Claude Switcher</title>
-<h1>Claude Switcher</h1>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<p id="error" role="alert" hidden></p>
+
+<section>
+  <h2>Accounts</h2>
+  <ul id="accounts"></ul>
+  <div class="row">
+    <button id="add">Add account</button>
+    <button id="import">Import current login</button>
+  </div>
+  <div id="signin" hidden>
+    <p>Finish signing in with the account you want to add. A browser window opened; to use another browser profile, open this link there.</p>
+    <input id="url" readonly aria-label="Sign-in link">
+    <button id="copy">Copy link</button>
+    <label for="code">Code from the page, if it shows one</label>
+    <input id="code" autocomplete="off">
+    <button id="submit">Send code</button>
+  </div>
+</section>
+
+<section>
+  <h2>Switching</h2>
+  <label><input type="checkbox" id="auto"> Switch automatically</label>
+  <label>Switch at <input type="number" id="threshold" min="50" max="100"> % used</label>
+  <label>Favourite <select id="favourite"></select></label>
+</section>
+
+<section>
+  <h2>Claude Code</h2>
+  <p>Usage is read from a statusline and a hook added to <code>~/.claude/settings.json</code>. Your own statusline keeps working.</p>
+  <label><input type="checkbox" id="statusline"> Connect to Claude Code</label>
+</section>
+<script src="main.js"></script>
+</body>
+</html>

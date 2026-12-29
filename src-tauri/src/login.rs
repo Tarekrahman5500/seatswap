@@ -97,6 +97,11 @@ impl Pending {
         Ok(())
     }
 
+    /// True once `claude` has exited, so `finish` will not block.
+    pub fn exited(&mut self) -> bool {
+        !matches!(self.child.try_wait(), Ok(None))
+    }
+
     /// Waits for the sign-in, then saves the account.
     pub fn finish<S: SecretStore>(mut self, vault: &Vault<S>) -> Result<Record, Error> {
         // Drain, so the child never blocks on a full pipe.

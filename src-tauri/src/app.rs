@@ -1,0 +1,370 @@
+//! The running app: the engine, the 2 s poll loop and the window's commands.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
+
+use serde::Serialize;
+use tauri::{AppHandle, Manager, State as Managed, WindowEvent};
+use tauri_plugin_notification::NotificationExt;
+
+use crate::cli::{Event, data_dir, now};
+use crate::engine::{Effect, Engine, State};
+use crate::login::{Pending, Start, find_claude, import};
+use crate::model::{AccountState, Settings};
+use crate::store::{DiskStore, read_json, write_atomic};
+use crate::usage::Report;
+use crate::vault::{KeyringStore, Vault};
+use crate::{install, tray};
+
+const POLL: std::time::Duration = std::time::Duration::from_secs(2);
+const KEYCHAIN: bool = cfg!(target_os = "macos");
+
+pub struct App {
+    pub engine: Mutex<Engine<DiskStore, KeyringStore>>,
+    pending: Mutex<Option<Pending>>,
+    home: PathBuf,
+    data: PathBuf,
+}
+
+/// A poisoned lock only means an earlier panic; the data is still usable.
+pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub fn run() -> Result<(), Box<dyn std::error::Error>> {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            tray::show_window(app);
+        }))
+        .plugin(tauri_plugin_notification::init())
+        .invoke_handler(tauri::generate_handler![
+            get_state,
+            add_start,
+            add_submit,
+            import_current,
+            remove_account,
+            switch_account,
+            set_settings,
+            set_statusline,
+        ])
+        .setup(|app| {
+            let state = load()?;
+            let first_run = state.engine_is_empty();
+            app.manage(state);
+            tray::create(app.handle())?;
+            if first_run {
+                tray::show_window(app.handle());
+            }
+            let handle = app.handle().clone();
+            std::thread::spawn(move || poll(handle));
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            // Closing the window keeps the app in the tray.
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        })
+        .run(tauri::generate_context!())?;
+    Ok(())
+}
+
+impl App {
+    fn engine_is_empty(&self) -> bool {
+        lock(&self.engine).state.accounts.is_empty()
+    }
+}
+
+fn load() -> Result<App, Box<dyn std::error::Error>> {
+    let home = dirs::home_dir().ok_or("no home directory")?;
+    let data = data_dir().ok_or("no data directory")?;
+    std::fs::create_dir_all(&data)?;
+    let state: State =
+        serde_json::from_value(read_json(&data.join("state.json"))?).unwrap_or_default();
+    let store = DiskStore {
+        home: home.clone(),
+        config_dir: None,
+        keychain: KEYCHAIN,
+    };
+    let engine = Engine::new(store, Vault(KeyringStore), state)?;
+    Ok(App {
+        engine: Mutex::new(engine),
+        pending: Mutex::new(None),
+        home,
+        data,
+    })
+}
+
+/// No tokens: those live only in the secret store. The statusline reads `settings.json`.
+fn save(app: &App, state: &State) {
+    let write = |name: &str, json: serde_json::Result<String>| {
+        let written = json
+            .map_err(|e| e.to_string())
+            .and_then(|json| write_atomic(&app.data.join(name), &json).map_err(|e| e.to_string()));
+        if let Err(e) = written {
+            eprintln!("claude-switcher: could not save {name}: {e}");
+        }
+    };
+    write("state.json", serde_json::to_string(state));
+    write("settings.json", serde_json::to_string(&state.settings));
+}
+
+fn notify(app: &AppHandle, text: &str) {
+    let _ = app
+        .notification()
+        .builder()
+        .title("Claude Switcher")
+        .body(text)
+        .show();
+}
+
+/// Saves, redraws the tray and tells the user what happened.
+pub fn publish(app: &AppHandle, effects: Vec<Effect>) {
+    let shared = app.state::<App>();
+    let (state, active) = {
+        let engine = lock(&shared.engine);
+        (engine.state.clone(), engine.active.clone())
+    };
+    save(&shared, &state);
+    tray::update(app, &state.accounts, &active);
+    let name = |id: &str| {
+        let found = state.accounts.iter().find(|a| a.id == id);
+        found.map_or_else(|| id.to_string(), |a| a.email.clone())
+    };
+    for effect in effects {
+        match effect {
+            Effect::Switched { to } => notify(app, &format!("Switched to {}", name(&to))),
+            Effect::AllFull { earliest_reset } => notify(app, &all_full(earliest_reset)),
+            Effect::NeedsLogin(id) => notify(app, &format!("{} needs a new login", name(&id))),
+            Effect::ImportActive => {
+                notify(app, "The current Claude login is not saved. Import it.")
+            }
+            Effect::Failed(why) => notify(app, &format!("Switch failed: {why}")),
+            Effect::TypeContinue { at } => {
+                let app = app.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(at.saturating_sub(now())));
+                    notify(
+                        &app,
+                        "Type \"continue\" in the stopped Claude Code session.",
+                    );
+                });
+            }
+        }
+    }
+}
+
+fn all_full(earliest_reset: Option<u64>) -> String {
+    let minutes = earliest_reset.map(|at| at.saturating_sub(now()) / 60);
+    match minutes {
+        Some(m) => format!(
+            "All accounts are at their limit. One frees up in {}h {}m.",
+            m / 60,
+            m % 60
+        ),
+        None => "No account can be used.".into(),
+    }
+}
+
+fn json_files(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let paths = entries.flatten().map(|e| e.path());
+    paths
+        .filter(|p| p.extension().is_some_and(|x| x == "json"))
+        .collect()
+}
+
+fn read<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
+    serde_json::from_value(read_json(path).ok()?).ok()
+}
+
+fn poll(app: AppHandle) {
+    let shared = app.state::<App>();
+    // Reports from before this run describe whoever was logged in then.
+    let started = now();
+    let mut seen: HashMap<String, u64> = HashMap::new();
+    let mut shown = String::new();
+    loop {
+        std::thread::sleep(POLL);
+        let mut effects = finish_login(&app);
+        {
+            let mut engine = lock(&shared.engine);
+            for path in json_files(&shared.data.join("reports")) {
+                let Some(report) = read::<Report>(&path) else {
+                    continue;
+                };
+                let last = seen.get(&report.session_id).copied().unwrap_or(started);
+                if report.at > last {
+                    seen.insert(report.session_id.clone(), report.at);
+                    effects.extend(engine.on_report(&report, now()));
+                }
+            }
+            for path in json_files(&shared.data.join("events")) {
+                if let Some(event) = read::<Event>(&path).filter(|e| e.at >= started) {
+                    effects.extend(engine.on_event(&event, now()));
+                }
+                let _ = std::fs::remove_file(path);
+            }
+            effects.extend(engine.tick(now()));
+        }
+        // Redrawing the menu every tick would close it under the user's pointer.
+        let current = {
+            let engine = lock(&shared.engine);
+            format!("{}{:?}", engine.active, engine.state.accounts)
+        };
+        if current != shown || !effects.is_empty() {
+            shown = current;
+            publish(&app, effects);
+        }
+    }
+}
+
+/// Saves the account once the browser sign-in is over.
+fn finish_login(app: &AppHandle) -> Vec<Effect> {
+    let shared = app.state::<App>();
+    let done = lock(&shared.pending).take_if(|p| p.exited());
+    let Some(pending) = done else {
+        return Vec::new();
+    };
+    match pending.finish(&Vault(KeyringStore)) {
+        Ok(record) => {
+            notify(app, &format!("Added {}", record.email));
+            if let Err(e) = lock(&shared.engine).sync(Some(&record.id)) {
+                return vec![Effect::Failed(e.to_string())];
+            }
+        }
+        Err(e) => notify(app, &format!("Sign-in failed: {e}")),
+    }
+    Vec::new()
+}
+
+#[derive(Serialize)]
+struct View {
+    accounts: Vec<AccountState>,
+    active: String,
+    settings: Settings,
+    statusline_installed: bool,
+    signing_in: bool,
+}
+
+type Reply<T> = Result<T, String>;
+
+fn text(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+fn claude_settings(app: &App) -> PathBuf {
+    app.home.join(".claude/settings.json")
+}
+
+#[tauri::command]
+fn get_state(app: Managed<App>) -> View {
+    let installed = std::fs::read_to_string(claude_settings(&app))
+        .is_ok_and(|s| s.contains("claude-switcher") && s.contains(" statusline"));
+    let signing_in = lock(&app.pending).is_some();
+    let engine = lock(&app.engine);
+    View {
+        accounts: engine.state.accounts.clone(),
+        active: engine.active.clone(),
+        settings: engine.state.settings.clone(),
+        statusline_installed: installed,
+        signing_in,
+    }
+}
+
+/// Starts a sign-in and returns its link, for use in another browser profile.
+#[tauri::command(async)]
+fn add_start(app: Managed<App>) -> Reply<String> {
+    let claude = find_claude(&app.home).ok_or("Claude Code was not found")?;
+    let start = Start {
+        claude: &claude,
+        home: app.home.clone(),
+        keychain: KEYCHAIN,
+    };
+    let mut pending = Pending::start(start).map_err(text)?;
+    let url = pending.url().map_err(text)?;
+    *lock(&app.pending) = Some(pending);
+    Ok(url)
+}
+
+#[tauri::command]
+fn add_submit(app: Managed<App>, code: String) -> Reply<()> {
+    match lock(&app.pending).as_mut() {
+        Some(pending) => pending.submit(&code).map_err(text),
+        None => Err("No sign-in is running".into()),
+    }
+}
+
+#[tauri::command(async)]
+fn import_current(app: AppHandle) -> Reply<()> {
+    let shared = app.state::<App>();
+    {
+        let mut engine = lock(&shared.engine);
+        let record = import(&engine.store, &engine.vault).map_err(text)?;
+        engine.sync(Some(&record.id)).map_err(text)?;
+    }
+    publish(&app, Vec::new());
+    Ok(())
+}
+
+#[tauri::command(async)]
+fn remove_account(app: AppHandle, id: String) -> Reply<()> {
+    let shared = app.state::<App>();
+    {
+        let mut engine = lock(&shared.engine);
+        engine.vault.remove(&id).map_err(text)?;
+        engine.sync(None).map_err(text)?;
+    }
+    publish(&app, Vec::new());
+    Ok(())
+}
+
+#[tauri::command(async)]
+fn switch_account(app: AppHandle, id: String) {
+    let effects = lock(&app.state::<App>().engine).switch_manual(&id, now());
+    publish(&app, effects);
+}
+
+#[tauri::command(async)]
+fn set_settings(app: AppHandle, favourite: Option<String>, threshold: f64, auto_switch: bool) {
+    {
+        let shared = app.state::<App>();
+        let mut engine = lock(&shared.engine);
+        let settings = &mut engine.state.settings;
+        settings.favourite = favourite;
+        settings.threshold = threshold.clamp(50.0, 100.0);
+        settings.auto_switch = auto_switch;
+    }
+    publish(&app, Vec::new());
+}
+
+/// Adds or removes our statusline and hook in Claude Code's settings.
+#[tauri::command(async)]
+fn set_statusline(app: Managed<App>, on: bool) -> Reply<()> {
+    let path = claude_settings(&app);
+    let current = match std::fs::read_to_string(&path) {
+        Ok(current) => current,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => "{}".into(),
+        Err(e) => return Err(text(e)),
+    };
+    let mut engine = lock(&app.engine);
+    let new = if on {
+        let exe = std::env::current_exe().map_err(text)?;
+        let (new, previous) = install::install(&current, &exe).map_err(text)?;
+        if previous.is_some() {
+            engine.state.settings.previous_statusline = previous;
+        }
+        new
+    } else {
+        let previous = engine.state.settings.previous_statusline.take();
+        install::uninstall(&current, previous.as_deref()).map_err(text)?
+    };
+    // Saved before Claude Code can run the new statusline, which reads it.
+    save(&app, &engine.state);
+    std::fs::create_dir_all(app.home.join(".claude")).map_err(text)?;
+    write_atomic(&path, &new).map_err(text)
+}
