@@ -42,3 +42,38 @@ impl Default for Settings {
         }
     }
 }
+
+/// Messages never include file or secret content.
+#[derive(Debug)]
+pub enum Error {
+    Io(std::io::Error),
+    /// The named file or entry is not the JSON we expect.
+    Invalid(String),
+    Secret(String),
+    /// Another process holds the named lock.
+    Locked(String),
+    /// The active login belongs to no saved account.
+    UnknownActive,
+    UnknownAccount,
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Io(e) => write!(f, "file error: {e}"),
+            Self::Invalid(name) => write!(f, "{name} is not valid"),
+            Self::Secret(what) => write!(f, "secret store error: {what}"),
+            Self::Locked(name) => write!(f, "{name} is locked, try again"),
+            Self::UnknownActive => write!(f, "the active login is not saved yet, import it first"),
+            Self::UnknownAccount => write!(f, "no such saved account"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+impl From<std::io::Error> for Error {
+    fn from(e: std::io::Error) -> Self {
+        Self::Io(e)
+    }
+}

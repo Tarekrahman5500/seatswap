@@ -2,6 +2,7 @@
 
 mod model;
 mod rules;
+mod store;
 mod usage;
 
 fn main() {
