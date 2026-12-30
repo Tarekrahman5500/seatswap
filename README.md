@@ -53,7 +53,7 @@ Tests marked `ignored` write throwaway entries to your real secret store.
 
 ## Author
 
-Tarek Rahman — [github.com/Tarekrahman5500](https://github.com/Tarekrahman5500)
+Made by Tarek Rahman — [GitHub](https://github.com/Tarekrahman5500)
 
 ## Licence
 

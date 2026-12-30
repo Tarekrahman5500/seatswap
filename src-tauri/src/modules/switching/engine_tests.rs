@@ -306,3 +306,33 @@ fn a_nearly_full_account_logged_in_by_hand_stays() {
     assert_eq!(e.tick(100), []);
     assert_eq!(e.active, "c");
 }
+
+#[test]
+fn every_account_full_never_switches_back_and_forth() {
+    let full = Some(Window {
+        used_percentage: 100.0,
+        resets_at: 90_000,
+    });
+    let five_hour = Usage {
+        five_hour: full.clone(),
+        seven_day: None,
+    };
+    let weekly = Usage {
+        five_hour: None,
+        seven_day: full,
+    };
+    for usage in [five_hour, weekly] {
+        let mut e = engine();
+        for a in &mut e.state.accounts {
+            a.usage = usage.clone();
+        }
+        let effects: Vec<Effect> = (0..1_000).flat_map(|i| e.tick(10 + 2 * i)).collect();
+        assert_eq!(
+            effects,
+            [Effect::AllFull {
+                earliest_reset: Some(90_000)
+            }]
+        );
+        assert_eq!(e.active, "a");
+    }
+}
