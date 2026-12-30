@@ -1,7 +1,7 @@
 use super::*;
 use crate::model::{Usage, Window};
-use crate::switch::switch_tests::{FakeStore, vault};
-use crate::vault::vault_tests::{Fake, record};
+use crate::modules::accounts::vault::vault_tests::{Fake, record};
+use crate::modules::switching::switch::switch_tests::{FakeStore, vault};
 
 type TestEngine = Engine<FakeStore, Fake>;
 

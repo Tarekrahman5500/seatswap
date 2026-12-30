@@ -2,13 +2,13 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::cli::{Event, EventKind};
 use crate::model::{AccountState, Error, Settings, Usage};
-use crate::rules::{Decision, RuleInput, decide};
-use crate::store::ClaudeStore;
-use crate::switch::{keep, recheck, replace_login, switch_to};
-use crate::usage::{Report, Tracker, same_resets};
-use crate::vault::{SecretStore, Vault};
+use crate::modules::accounts::store::ClaudeStore;
+use crate::modules::accounts::vault::{SecretStore, Vault};
+use crate::modules::claude_code::cli::{Event, EventKind};
+use crate::modules::switching::rules::{Decision, RuleInput, decide};
+use crate::modules::switching::switch::{keep, recheck, replace_login, switch_to};
+use crate::modules::switching::usage::{Report, Tracker, same_resets};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Effect {

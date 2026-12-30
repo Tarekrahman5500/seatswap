@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::model::{Error, Settings, Usage};
-use crate::store::{read_json, write_atomic};
-use crate::usage::Report;
+use crate::modules::accounts::store::{read_json, write_atomic};
+use crate::modules::switching::usage::Report;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum EventKind {

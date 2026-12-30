@@ -3,8 +3,8 @@
 use serde_json::Value;
 
 use crate::model::Error;
-use crate::store::ClaudeStore;
-use crate::vault::{Record, SecretStore, Vault};
+use crate::modules::accounts::store::ClaudeStore;
+use crate::modules::accounts::vault::{Record, SecretStore, Vault};
 
 #[derive(Debug, PartialEq)]
 pub enum Recheck {

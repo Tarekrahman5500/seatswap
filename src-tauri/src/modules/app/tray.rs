@@ -4,9 +4,10 @@ use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager, Wry};
 
-use crate::app::{App, lock, publish};
-use crate::cli::now;
+use super::notify::publish;
+use super::{App, lock};
 use crate::model::{AccountState, Window};
+use crate::modules::claude_code::cli::now;
 
 const ID: &str = "main";
 const SETTINGS: &str = "settings";

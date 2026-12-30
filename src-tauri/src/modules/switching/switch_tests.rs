@@ -1,5 +1,5 @@
 use super::*;
-use crate::vault::vault_tests::{Fake, record};
+use crate::modules::accounts::vault::vault_tests::{Fake, record};
 use serde_json::json;
 use std::cell::{Cell, RefCell};
 

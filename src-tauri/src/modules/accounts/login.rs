@@ -6,8 +6,8 @@ use std::process::{Child, ChildStdout, Command, Stdio};
 use std::time::Duration;
 
 use crate::model::Error;
-use crate::store::{ClaudeStore, DiskStore};
-use crate::vault::{Record, SecretStore, Vault};
+use crate::modules::accounts::store::{ClaudeStore, DiskStore};
+use crate::modules::accounts::vault::{Record, SecretStore, Vault};
 
 /// Saves the login `store` holds now.
 pub fn import<S: SecretStore>(store: &dyn ClaudeStore, vault: &Vault<S>) -> Result<Record, Error> {

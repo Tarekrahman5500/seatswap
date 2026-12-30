@@ -1,6 +1,6 @@
 use super::*;
-use crate::switch::switch_tests::{FakeStore, vault};
-use crate::vault::vault_tests::record;
+use crate::modules::accounts::vault::vault_tests::record;
+use crate::modules::switching::switch::switch_tests::{FakeStore, vault};
 use serde_json::json;
 
 fn logged_in(id: &str, token: &str) -> FakeStore {
