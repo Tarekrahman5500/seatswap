@@ -4,53 +4,57 @@ use std::path::Path;
 
 use serde_json::{Map, Value, json};
 
+use crate::constants::{APP, CLAUDE, CLI};
 use crate::model::Error;
-
-const MATCHER: &str = "rate_limit|authentication_failed";
 
 /// Returns the new JSON and the statusline command that was there before.
 pub fn install(settings_json: &str, exe: &Path) -> Result<(String, Option<String>), Error> {
     let mut root = parse(settings_json)?;
     // Forward slashes: Claude Code runs these through bash on Windows too.
     let exe = exe.to_string_lossy().replace('\\', "/");
-    let previous = root["statusLine"]["command"]
+    let previous = root[CLAUDE.status_line]["command"]
         .as_str()
-        .filter(|c| !ours(c, "statusline"))
+        .filter(|c| !ours(c, CLI.statusline))
         .map(String::from);
-    let line = object(&mut root, "statusLine")?;
+    let line = object(&mut root, CLAUDE.status_line)?;
     line.insert("type".into(), "command".into());
-    line.insert("command".into(), format!("\"{exe}\" statusline").into());
+    line.insert(
+        "command".into(),
+        format!("\"{exe}\" {}", CLI.statusline).into(),
+    );
 
-    let hooks = object(&mut root, "hooks")?;
-    let list = hooks.entry("StopFailure").or_insert_with(|| json!([]));
+    let hooks = object(&mut root, CLAUDE.hooks)?;
+    let list = hooks
+        .entry(CLAUDE.stop_failure)
+        .or_insert_with(|| json!([]));
     let list = list.as_array_mut().ok_or_else(invalid)?;
     list.retain(|entry| !is_our_hook(entry));
-    let hook = json!({"type": "command", "command": format!("\"{exe}\" hook")});
-    list.push(json!({"matcher": MATCHER, "hooks": [hook]}));
+    let hook = json!({"type": "command", "command": format!("\"{exe}\" {}", CLI.hook)});
+    list.push(json!({"matcher": format!("{}|{}", CLAUDE.rate_limit, CLAUDE.auth_failed), "hooks": [hook]}));
     Ok((format!("{root:#}"), previous))
 }
 
 pub fn uninstall(settings_json: &str, previous: Option<&str>) -> Result<String, Error> {
     let mut root = parse(settings_json)?;
-    let mine = root["statusLine"]["command"]
+    let mine = root[CLAUDE.status_line]["command"]
         .as_str()
-        .is_some_and(|c| ours(c, "statusline"));
+        .is_some_and(|c| ours(c, CLI.statusline));
     if mine {
         match previous {
-            Some(command) => root["statusLine"]["command"] = command.into(),
-            None => drop(root_mut(&mut root)?.shift_remove("statusLine")),
+            Some(command) => root[CLAUDE.status_line]["command"] = command.into(),
+            None => drop(root_mut(&mut root)?.shift_remove(CLAUDE.status_line)),
         }
     }
     if let Some(list) = root
-        .pointer_mut("/hooks/StopFailure")
+        .pointer_mut(&format!("/{}/{}", CLAUDE.hooks, CLAUDE.stop_failure))
         .and_then(Value::as_array_mut)
     {
         list.retain(|entry| !is_our_hook(entry));
         if list.is_empty() {
-            let hooks = object(&mut root, "hooks")?;
-            hooks.shift_remove("StopFailure");
+            let hooks = object(&mut root, CLAUDE.hooks)?;
+            hooks.shift_remove(CLAUDE.stop_failure);
             if hooks.is_empty() {
-                root_mut(&mut root)?.shift_remove("hooks");
+                root_mut(&mut root)?.shift_remove(CLAUDE.hooks);
             }
         }
     }
@@ -58,7 +62,7 @@ pub fn uninstall(settings_json: &str, previous: Option<&str>) -> Result<String, 
 }
 
 fn invalid() -> Error {
-    Error::Invalid("settings.json".into())
+    Error::Invalid(CLAUDE.settings.into())
 }
 
 fn parse(text: &str) -> Result<Value, Error> {
@@ -77,13 +81,13 @@ fn object<'a>(root: &'a mut Value, key: &str) -> Result<&'a mut Map<String, Valu
 }
 
 fn ours(command: &str, subcommand: &str) -> bool {
-    command.contains("claude-switcher") && command.ends_with(&format!(" {subcommand}"))
+    command.contains(APP.id) && command.ends_with(&format!(" {subcommand}"))
 }
 
 fn is_our_hook(entry: &Value) -> bool {
-    entry["hooks"].as_array().is_some_and(|h| {
+    entry[CLAUDE.hooks].as_array().is_some_and(|h| {
         h.iter()
-            .any(|h| h["command"].as_str().is_some_and(|c| ours(c, "hook")))
+            .any(|h| h["command"].as_str().is_some_and(|c| ours(c, CLI.hook)))
     })
 }
 

@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::constants::{CLAUDE, SWITCHING};
 use crate::model::{AccountState, Error, Settings, Usage};
 use crate::modules::accounts::store::ClaudeStore;
 use crate::modules::accounts::vault::{SecretStore, Vault};
@@ -51,14 +52,6 @@ pub struct Engine<C: ClaudeStore, S: SecretStore> {
     /// The problem already reported, so a timer does not repeat it.
     reported: Vec<Effect>,
 }
-
-/// Events this soon after a switch may still come from the old token.
-const OLD_TOKEN_SECS: u64 = 65;
-/// How often the stored login is checked for a rotated token.
-const KEEP_SECS: u64 = 60;
-/// How long an old session may still write the previous login back.
-const RECHECK_SECS: u64 = 120;
-const DEFAULT_LIMIT_SECS: u64 = 5 * 3600;
 
 impl<C: ClaudeStore, S: SecretStore> Engine<C, S> {
     pub fn new(store: C, vault: Vault<S>, state: State) -> Result<Self, Error> {
@@ -164,14 +157,14 @@ impl<C: ClaudeStore, S: SecretStore> Engine<C, S> {
                     .filter(|w| w.used_percentage >= threshold && w.resets_at > now)
                     .map(|w| w.resets_at)
                     .max();
-                account.exhausted_until = Some(reset.unwrap_or(now + DEFAULT_LIMIT_SECS));
+                account.exhausted_until = Some(reset.unwrap_or(now + SWITCHING.default_limit_secs));
                 let switching = self.apply(now);
                 let switched = matches!(switching.first(), Some(Effect::Switched { .. }));
                 effects.extend(switching);
                 if switched {
                     self.asked_continue = true;
                     effects.push(Effect::TypeContinue {
-                        at: now + OLD_TOKEN_SECS,
+                        at: now + SWITCHING.old_token_secs,
                     });
                 }
             }
@@ -197,14 +190,14 @@ impl<C: ClaudeStore, S: SecretStore> Engine<C, S> {
 
     pub fn tick(&mut self, now: u64) -> Vec<Effect> {
         let mut effects = self.follow_login(now);
-        if now.saturating_sub(self.kept_at) >= KEEP_SECS {
+        if now.saturating_sub(self.kept_at) >= SWITCHING.keep_secs {
             self.kept_at = now;
             if let Err(e) = keep(&self.store, &self.vault) {
                 effects.extend(self.background_failure(e));
             }
         }
         if let Some((at, previous)) = self.last_switch.clone()
-            && now.saturating_sub(at) < RECHECK_SECS
+            && now.saturating_sub(at) < SWITCHING.recheck_secs
             && let Err(e) = recheck(&self.store, &self.vault, &self.active, &previous)
         {
             effects.extend(self.background_failure(e));
@@ -220,7 +213,7 @@ impl<C: ClaudeStore, S: SecretStore> Engine<C, S> {
 
     fn logged_in(&self) -> Result<Option<String>, Error> {
         let account = self.store.read_account()?;
-        Ok(account.and_then(|a| a["accountUuid"].as_str().map(String::from)))
+        Ok(account.and_then(|a| a[CLAUDE.account_uuid].as_str().map(String::from)))
     }
 
     /// Notices a `/login` done by hand.
@@ -234,7 +227,7 @@ impl<C: ClaudeStore, S: SecretStore> Engine<C, S> {
         self.forget_usage_of_active();
         self.set_active(id);
         self.last_switch = None;
-        self.quiet_until = now + OLD_TOKEN_SECS;
+        self.quiet_until = now + SWITCHING.old_token_secs;
         self.state.left_favourite = false;
         self.pin(now);
         if let Some(account) = self.active_account() {
@@ -342,7 +335,7 @@ impl<C: ClaudeStore, S: SecretStore> Engine<C, S> {
             Ok(previous) => {
                 self.forget_usage_of_active();
                 self.last_switch = previous.map(|p| (now, p));
-                self.quiet_until = now + OLD_TOKEN_SECS;
+                self.quiet_until = now + SWITCHING.old_token_secs;
                 self.asked_continue = false;
                 self.set_active(to.into());
                 self.reported.clear();

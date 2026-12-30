@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::constants::{APP, CLAUDE, CLI, DATA};
 use crate::model::{Error, Settings, Usage};
 use crate::modules::accounts::store::{read_json, write_atomic};
 use crate::modules::switching::usage::Report;
@@ -25,7 +26,8 @@ pub struct Event {
 /// Writes `reports/<session_id>.json`.
 pub fn record_statusline(stdin: &str, data_dir: &Path, now: u64) -> Result<(), Error> {
     let input = parse(stdin)?;
-    let usage: Usage = serde_json::from_value(input["rate_limits"].clone()).unwrap_or_default();
+    let usage: Usage =
+        serde_json::from_value(input[CLAUDE.rate_limits].clone()).unwrap_or_default();
     if usage == Usage::default() {
         return Ok(());
     }
@@ -35,15 +37,15 @@ pub fn record_statusline(stdin: &str, data_dir: &Path, now: u64) -> Result<(), E
         usage,
         at: now,
     };
-    write(data_dir.join("reports"), &report.session_id, &report)
+    write(data_dir.join(DATA.reports), &report.session_id, &report)
 }
 
 /// Writes `events/<session_id>.json` for a `StopFailure` hook.
 pub fn record_failure(stdin: &str, data_dir: &Path, now: u64) -> Result<(), Error> {
     let input = parse(stdin)?;
-    let kind = match input["error"].as_str() {
-        Some("rate_limit") => EventKind::RateLimit,
-        Some("authentication_failed") => EventKind::AuthFailed,
+    let kind = match input[CLAUDE.error].as_str() {
+        Some(e) if e == CLAUDE.rate_limit => EventKind::RateLimit,
+        Some(e) if e == CLAUDE.auth_failed => EventKind::AuthFailed,
         _ => return Ok(()),
     };
     let session_id = session_id(&input)?;
@@ -52,7 +54,7 @@ pub fn record_failure(stdin: &str, data_dir: &Path, now: u64) -> Result<(), Erro
         kind,
         at: now,
     };
-    write(data_dir.join("events"), &event.session_id, &event)
+    write(data_dir.join(DATA.events), &event.session_id, &event)
 }
 
 fn parse(stdin: &str) -> Result<Value, Error> {
@@ -61,7 +63,7 @@ fn parse(stdin: &str) -> Result<Value, Error> {
 
 /// Used as a file name, so only the characters of a UUID are accepted.
 fn session_id(input: &Value) -> Result<String, Error> {
-    let id = input["session_id"].as_str().unwrap_or_default();
+    let id = input[CLAUDE.session_id].as_str().unwrap_or_default();
     let safe = !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
     safe.then(|| id.into())
         .ok_or_else(|| Error::Invalid("session id".into()))
@@ -104,7 +106,7 @@ fn chain(command: &str, stdin: &str) -> Vec<u8> {
 
 /// Where the app and the subcommands meet.
 pub fn data_dir() -> Option<PathBuf> {
-    dirs::data_dir().map(|d| d.join("claude-switcher"))
+    dirs::data_dir().map(|d| d.join(APP.id))
 }
 
 /// Both subcommands always succeed: a failure here must not disturb Claude Code.
@@ -116,16 +118,16 @@ pub fn run(command: &str) {
     };
     let now = now();
     let recorded = match command {
-        "statusline" => record_statusline(&stdin, &dir, now),
+        c if c == CLI.statusline => record_statusline(&stdin, &dir, now),
         _ => record_failure(&stdin, &dir, now),
     };
     if let Err(e) = recorded {
         eprintln!("claude-switcher: {e}");
     }
-    if command != "statusline" {
+    if command != CLI.statusline {
         return;
     }
-    let settings: Settings = read_json(&dir.join("settings.json"))
+    let settings: Settings = read_json(&dir.join(DATA.settings))
         .ok()
         .and_then(|v| serde_json::from_value(v).ok())
         .unwrap_or_default();

@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::constants::SWITCHING;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Window {
     pub used_percentage: f64,
@@ -36,7 +38,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             favourite: None,
-            threshold: 95.0,
+            threshold: SWITCHING.threshold,
             auto_switch: true,
             previous_statusline: None,
         }

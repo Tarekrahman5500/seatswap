@@ -6,12 +6,11 @@ use tauri::{AppHandle, Manager};
 
 use super::notify::{notify, publish};
 use super::{App, lock};
+use crate::constants::{APP, DATA};
 use crate::modules::accounts::store::read_json;
 use crate::modules::claude_code::cli::{Event, now};
 use crate::modules::switching::engine::Effect;
 use crate::modules::switching::usage::Report;
-
-const POLL: std::time::Duration = std::time::Duration::from_secs(2);
 
 trait Stamped {
     fn at(&self) -> u64;
@@ -55,17 +54,17 @@ pub fn poll(app: AppHandle) {
     let started = now();
     let mut shown = String::new();
     loop {
-        std::thread::sleep(POLL);
+        std::thread::sleep(APP.poll);
         let mut effects = finish_login(&app);
         {
             let mut engine = lock(&shared.engine);
             // Older ones describe whoever was logged in before this run.
-            for report in take::<Report>(&shared.data.join("reports")) {
+            for report in take::<Report>(&shared.data.join(DATA.reports)) {
                 if report.at >= started {
                     effects.extend(engine.on_report(&report, now()));
                 }
             }
-            for event in take::<Event>(&shared.data.join("events")) {
+            for event in take::<Event>(&shared.data.join(DATA.events)) {
                 if event.at >= started {
                     effects.extend(engine.on_event(&event, now()));
                 }

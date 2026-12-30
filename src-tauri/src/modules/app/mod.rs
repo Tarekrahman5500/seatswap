@@ -10,13 +10,12 @@ use std::sync::{Mutex, MutexGuard};
 
 use tauri::{Manager, RunEvent, WindowEvent};
 
+use crate::constants::{APP, DATA};
 use crate::modules::accounts::login::{Pending, sweep};
 use crate::modules::accounts::store::{DiskStore, read_json, write_atomic};
 use crate::modules::accounts::vault::{OS_STORE, OsStore, Vault};
 use crate::modules::claude_code::cli::data_dir;
 use crate::modules::switching::engine::{Engine, State};
-
-const KEYCHAIN: bool = cfg!(target_os = "macos");
 
 pub struct App {
     pub engine: Mutex<Engine<DiskStore, OsStore>>,
@@ -90,16 +89,16 @@ fn load() -> Result<App, Box<dyn std::error::Error>> {
     let home = dirs::home_dir().ok_or("no home directory")?;
     let data = data_dir().ok_or("no data directory")?;
     std::fs::create_dir_all(&data)?;
-    sweep(KEYCHAIN);
+    sweep(APP.keychain);
     // A damaged file must not keep the app from starting.
-    let saved = read_json(&data.join("state.json")).ok();
+    let saved = read_json(&data.join(DATA.state)).ok();
     let state: State = saved
         .and_then(|v| serde_json::from_value(v).ok())
         .unwrap_or_default();
     let store = DiskStore {
         home: home.clone(),
         config_dir: None,
-        keychain: KEYCHAIN,
+        keychain: APP.keychain,
     };
     let engine = Engine::new(store, Vault(OS_STORE), state)?;
     Ok(App {
@@ -120,6 +119,6 @@ fn save(app: &App, state: &State) {
             eprintln!("claude-switcher: could not save {name}: {e}");
         }
     };
-    write("state.json", serde_json::to_string(state));
-    write("settings.json", serde_json::to_string(&state.settings));
+    write(DATA.state, serde_json::to_string(state));
+    write(DATA.settings, serde_json::to_string(&state.settings));
 }

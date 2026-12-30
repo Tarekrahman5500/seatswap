@@ -6,16 +6,14 @@ use serde::Serialize;
 use tauri::{AppHandle, Manager, State as Managed};
 
 use super::notify::publish;
-use super::{App, KEYCHAIN, lock, save};
+use super::{App, lock, save};
+use crate::constants::{APP, CLAUDE, CLI};
 use crate::model::{AccountState, Settings};
 use crate::modules::accounts::login::{Pending, Start, find_claude, import};
 use crate::modules::accounts::store::write_atomic;
 use crate::modules::claude_code::cli::now;
 use crate::modules::claude_code::install;
 use crate::modules::switching::engine::Effect;
-
-const URL_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
-const PROJECT_PAGE: &str = "https://github.com/Tarekrahman5500";
 
 #[derive(Serialize)]
 pub struct View {
@@ -34,13 +32,13 @@ fn text(e: impl std::fmt::Display) -> String {
 }
 
 fn claude_settings(app: &App) -> PathBuf {
-    app.home.join(".claude/settings.json")
+    app.home.join(CLAUDE.dir).join(CLAUDE.settings)
 }
 
 #[tauri::command(async)]
 pub fn get_state(app: Managed<App>) -> View {
     let installed = std::fs::read_to_string(claude_settings(&app))
-        .is_ok_and(|s| s.contains("claude-switcher") && s.contains(" statusline"));
+        .is_ok_and(|s| s.contains(APP.id) && s.contains(&format!(" {}", CLI.statusline)));
     let signing_in = lock(&app.pending).is_some();
     let engine = lock(&app.engine);
     View {
@@ -60,10 +58,10 @@ pub fn add_start(app: Managed<App>) -> Reply<String> {
     let start = Start {
         claude: &claude,
         home: app.home.clone(),
-        keychain: KEYCHAIN,
+        keychain: APP.keychain,
     };
     let mut pending = Pending::start(start).map_err(text)?;
-    let url = pending.url(URL_WAIT).map_err(text)?;
+    let url = pending.url(APP.url_wait).map_err(text)?;
     *lock(&app.pending) = Some(pending);
     Ok(url)
 }
@@ -86,7 +84,7 @@ pub fn open_project_page() -> Reply<()> {
     };
     let opened = std::process::Command::new(program)
         .args(args)
-        .arg(PROJECT_PAGE)
+        .arg(APP.project_page)
         .spawn();
     opened.map(drop).map_err(text)
 }
@@ -175,7 +173,7 @@ pub fn set_statusline(app: Managed<App>, on: bool) -> Reply<()> {
     };
     // Saved before Claude Code can run the new statusline, which reads it.
     save(&app, &engine.state);
-    std::fs::create_dir_all(app.home.join(".claude")).map_err(text)?;
+    std::fs::create_dir_all(app.home.join(CLAUDE.dir)).map_err(text)?;
     write_atomic(&path, &new).map_err(text)?;
     // Forgotten only once the file has it back.
     if !on {

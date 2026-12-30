@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+use crate::constants::{CLAUDE, SECRET};
 use crate::model::Error;
 
 pub trait ClaudeStore {
@@ -24,22 +25,14 @@ pub struct DiskStore {
     pub keychain: bool,
 }
 
-const OAUTH: &str = "claudeAiOauth";
-const ACCOUNT: &str = "oauthAccount";
-const SERVICE: &str = "Claude Code-credentials";
-/// `security` exit code for a missing entry.
-const NOT_FOUND: i32 = 44;
-#[cfg(target_os = "macos")]
-const SECURITY_LINE_MAX: usize = 4000;
-
 impl ClaudeStore for DiskStore {
     fn read_oauth(&self) -> Result<Option<Value>, Error> {
-        Ok(self.read_credentials()?.get(OAUTH).cloned())
+        Ok(self.read_credentials()?.get(CLAUDE.oauth).cloned())
     }
 
     fn write_oauth(&self, oauth: &Value) -> Result<(), Error> {
         let mut all = self.read_credentials()?;
-        set(&mut all, OAUTH, oauth, SERVICE)?;
+        set(&mut all, CLAUDE.oauth, oauth, SECRET.login_service)?;
         if self.keychain {
             return self.keychain_write(&all.to_string());
         }
@@ -47,13 +40,15 @@ impl ClaudeStore for DiskStore {
     }
 
     fn read_account(&self) -> Result<Option<Value>, Error> {
-        Ok(read_json(&self.claude_json())?.get(ACCOUNT).cloned())
+        Ok(read_json(&self.claude_json())?
+            .get(CLAUDE.oauth_account)
+            .cloned())
     }
 
     fn write_account(&self, account: &Value) -> Result<(), Error> {
         let path = self.claude_json();
         let mut all = read_json(&path)?;
-        set(&mut all, ACCOUNT, account, ".claude.json")?;
+        set(&mut all, CLAUDE.oauth_account, account, CLAUDE.json)?;
         write_atomic(&path, &format!("{all:#}"))
     }
 
@@ -63,8 +58,8 @@ impl ClaudeStore for DiskStore {
         let mut claude_json = self.claude_json().into_os_string();
         claude_json.push(".lock");
         let paths = [
-            config.join(".oauth_refresh.lock"),
-            config.join(".storage-write.lock"),
+            config.join(CLAUDE.oauth_lock),
+            config.join(CLAUDE.storage_lock),
             claude_json.into(),
         ];
         let locks: Vec<DirLock> = paths
@@ -85,7 +80,7 @@ impl DirLock {
                 Ok(()) => return Ok(Self(path)),
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                     // Its owner died: Claude Code refreshes a lock it still holds.
-                    if age(&path).is_some_and(|age| age > STALE_LOCK) {
+                    if age(&path).is_some_and(|age| age > CLAUDE.stale_lock) {
                         let _ = std::fs::remove_dir(&path);
                         continue;
                     }
@@ -98,8 +93,6 @@ impl DirLock {
         Err(Error::Locked(name.into_owned()))
     }
 }
-
-const STALE_LOCK: std::time::Duration = std::time::Duration::from_secs(60);
 
 fn age(path: &Path) -> Option<std::time::Duration> {
     std::fs::metadata(path)
@@ -120,28 +113,28 @@ impl DiskStore {
     fn config(&self) -> PathBuf {
         self.config_dir
             .clone()
-            .unwrap_or_else(|| self.home.join(".claude"))
+            .unwrap_or_else(|| self.home.join(CLAUDE.dir))
     }
 
     fn claude_json(&self) -> PathBuf {
         self.config_dir
             .as_ref()
             .unwrap_or(&self.home)
-            .join(".claude.json")
+            .join(CLAUDE.json)
     }
 
     fn credentials_file(&self) -> PathBuf {
-        self.config().join(".credentials.json")
+        self.config().join(CLAUDE.credentials)
     }
 
     /// Keychain service name, suffixed for a custom config dir as Claude Code does.
     pub fn service(&self) -> String {
         use sha2::{Digest, Sha256};
         let Some(dir) = &self.config_dir else {
-            return SERVICE.into();
+            return SECRET.login_service.into();
         };
         let hash = Sha256::digest(dir.to_string_lossy().as_bytes());
-        format!("{SERVICE}-{}", hex(&hash[..4]))
+        format!("{}-{}", SECRET.login_service, hex(&hash[..4]))
     }
 
     fn read_credentials(&self) -> Result<Value, Error> {
@@ -158,14 +151,14 @@ impl DiskStore {
                 "-w",
             ])
             .output()?;
-        if out.status.code() == Some(NOT_FOUND) {
+        if out.status.code() == Some(SECRET.not_found) {
             return Ok(Value::Object(Default::default()));
         }
         // Any other failure must not look like "empty", or a write would drop keys.
         if !out.status.success() {
             return Err(Error::Secret("Keychain read failed".into()));
         }
-        serde_json::from_slice(&out.stdout).map_err(|_| Error::Invalid(SERVICE.into()))
+        serde_json::from_slice(&out.stdout).map_err(|_| Error::Invalid(SECRET.login_service.into()))
     }
 
     /// Sent on stdin so the token never shows in the process list.
@@ -182,7 +175,7 @@ impl DiskStore {
         // `security -i` cuts long lines. Writing those through the framework keeps
         // the token off the command line; macOS may ask the user to allow it once.
         #[cfg(target_os = "macos")]
-        if command.len() > SECURITY_LINE_MAX {
+        if command.len() > SECRET.line_max {
             security_framework::passwords::set_generic_password(
                 &self.service(),
                 &user()?,
@@ -206,8 +199,8 @@ impl DiskStore {
 
     /// `security -i` can exit 0 after a failed command: read back.
     fn verify(&self, secret: &str) -> Result<(), Error> {
-        let want: Value =
-            serde_json::from_str(secret).map_err(|_| Error::Invalid(SERVICE.into()))?;
+        let want: Value = serde_json::from_str(secret)
+            .map_err(|_| Error::Invalid(SECRET.login_service.into()))?;
         if self.read_credentials()? != want {
             return Err(Error::Secret("Keychain write failed".into()));
         }

@@ -2,6 +2,7 @@
 
 use serde_json::Value;
 
+use crate::constants::CLAUDE;
 use crate::model::Error;
 use crate::modules::accounts::store::ClaudeStore;
 use crate::modules::accounts::vault::{Record, SecretStore, Vault};
@@ -82,7 +83,9 @@ pub fn recheck<S: SecretStore>(
     };
     let owner = owner(&oauth);
     let account = store.read_account()?;
-    let named = account.as_ref().and_then(|a| a["accountUuid"].as_str());
+    let named = account
+        .as_ref()
+        .and_then(|a| a[CLAUDE.account_uuid].as_str());
     if owner == Some(target) {
         save_back(vault, &oauth)?;
         return Ok(Recheck::Held);
@@ -100,7 +103,7 @@ pub fn recheck<S: SecretStore>(
 }
 
 fn owner(oauth: &Value) -> Option<&str> {
-    oauth["accountUuid"].as_str()
+    oauth[CLAUDE.account_uuid].as_str()
 }
 
 /// Tokens rotate, so the stored login replaces the saved one of the account it names.
@@ -108,7 +111,7 @@ fn save_back<S: SecretStore>(vault: &Vault<S>, oauth: &Value) -> Result<String, 
     let id = owner(oauth).ok_or(Error::UnknownActive)?;
     let record = vault.load(id)?.ok_or(Error::UnknownActive)?;
     // Unchanged, or older than a later sign-in of the same account: keep ours.
-    let expiry = |v: &Value| v["expiresAt"].as_u64().unwrap_or(0);
+    let expiry = |v: &Value| v[CLAUDE.expires_at].as_u64().unwrap_or(0);
     if record.oauth != *oauth && expiry(oauth) >= expiry(&record.oauth) {
         let oauth = oauth.clone();
         vault.save(&Record { oauth, ..record })?;

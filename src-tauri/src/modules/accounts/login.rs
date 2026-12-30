@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, Stdio};
 use std::time::Duration;
 
+use crate::constants::{CLAUDE, SECRET};
 use crate::model::Error;
 use crate::modules::accounts::store::{ClaudeStore, DiskStore};
 use crate::modules::accounts::vault::{Record, SecretStore, Vault};
@@ -15,23 +16,23 @@ pub fn import<S: SecretStore>(store: &dyn ClaudeStore, vault: &Vault<S>) -> Resu
     let _locks = store.lock()?;
     let oauth = store.read_oauth()?.ok_or_else(missing)?;
     let oauth_account = store.read_account()?.ok_or_else(missing)?;
-    let id = oauth["accountUuid"]
+    let id = oauth[CLAUDE.account_uuid]
         .as_str()
         .ok_or_else(missing)?
         .to_string();
     // It becomes a secret-store key and part of a `security -i` command line.
     let plain = !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
-    if !plain || id == "index" {
+    if !plain || id == SECRET.index {
         return Err(missing());
     }
     // Mid-switch, or after an interrupted one, the two can name different accounts.
-    if oauth_account["accountUuid"]
+    if oauth_account[CLAUDE.account_uuid]
         .as_str()
         .is_some_and(|named| named != id)
     {
         return Err(missing());
     }
-    let email = oauth_account["emailAddress"]
+    let email = oauth_account[CLAUDE.email]
         .as_str()
         .unwrap_or(&id)
         .to_string();
@@ -64,7 +65,7 @@ impl Pending {
         let mut command = Command::new(start.claude);
         command
             .args(["auth", "login"])
-            .env("CLAUDE_CONFIG_DIR", &dir)
+            .env(CLAUDE.config_dir_env, &dir)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
@@ -144,8 +145,6 @@ impl Drop for Pending {
     }
 }
 
-const TEMP_PREFIX: &str = "claude-switcher-login-";
-
 /// Removes what a sign-in cut off by a crash left behind. Run only at startup.
 pub fn sweep(keychain: bool) {
     let temp = real_path(std::env::temp_dir()).unwrap_or_else(|_| std::env::temp_dir());
@@ -153,7 +152,11 @@ pub fn sweep(keychain: bool) {
         return;
     };
     for entry in entries.flatten() {
-        if entry.file_name().to_string_lossy().starts_with(TEMP_PREFIX) {
+        if entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with(SECRET.temp_prefix)
+        {
             let config_dir = Some(entry.path());
             discard(&DiskStore {
                 home: PathBuf::new(),
@@ -183,7 +186,11 @@ fn temp_dir() -> Result<PathBuf, Error> {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
-    let dir = std::env::temp_dir().join(format!("{TEMP_PREFIX}{}-{nanos}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!(
+        "{}{}-{nanos}",
+        SECRET.temp_prefix,
+        std::process::id()
+    ));
     let mut builder = std::fs::DirBuilder::new();
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);

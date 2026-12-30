@@ -4,6 +4,7 @@ use tauri::{AppHandle, Manager};
 use tauri_plugin_notification::NotificationExt;
 
 use super::{App, lock, save, tray};
+use crate::constants::APP;
 use crate::modules::claude_code::cli::now;
 use crate::modules::switching::engine::Effect;
 
@@ -11,7 +12,7 @@ pub fn notify(app: &AppHandle, text: &str) {
     let _ = app
         .notification()
         .builder()
-        .title("Claude Switcher")
+        .title(APP.title)
         .body(text)
         .show();
 }

@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::constants::SECRET;
 use crate::model::Error;
 
 pub trait SecretStore {
@@ -21,13 +22,6 @@ pub struct Record {
 }
 
 pub struct Vault<S: SecretStore>(pub S);
-
-/// Windows Credential Manager takes at most 2560 bytes (1280 UTF-16 units).
-const PART: usize = 900;
-const INDEX: &str = "index";
-const SERVICE: &str = "claude-switcher-vault";
-#[cfg(target_os = "macos")]
-const NOT_FOUND: i32 = 44;
 
 impl<S: SecretStore> Vault<S> {
     /// Replaces a record with the same id.
@@ -61,7 +55,7 @@ impl<S: SecretStore> Vault<S> {
 
     /// In the order added.
     pub fn ids(&self) -> Result<Vec<String>, Error> {
-        match self.take(INDEX)? {
+        match self.take(SECRET.index)? {
             Some(json) => serde_json::from_str(&json).map_err(|_| invalid()),
             None => Ok(Vec::new()),
         }
@@ -69,7 +63,7 @@ impl<S: SecretStore> Vault<S> {
 
     fn put_index(&self, ids: &[String]) -> Result<(), Error> {
         let json = serde_json::to_string(ids).map_err(|_| invalid())?;
-        self.put(INDEX, &json)
+        self.put(SECRET.index, &json)
     }
 
     /// `key` holds `generation:count`, `key:generation:N` the parts. New parts are written
@@ -80,9 +74,9 @@ impl<S: SecretStore> Vault<S> {
         let chars: Vec<char> = value.chars().collect();
         // A char is at most two UTF-16 units, so half the size always fits non-BMP text.
         let size = if value.len() == chars.len() {
-            PART
+            SECRET.part
         } else {
-            PART / 2
+            SECRET.part / 2
         };
         let chunks: Vec<String> = chars.chunks(size).map(|c| c.iter().collect()).collect();
         for (part, chunk) in chunks.iter().enumerate() {
@@ -154,8 +148,15 @@ impl SecurityStore {
 #[cfg(target_os = "macos")]
 impl SecretStore for SecurityStore {
     fn get(&self, key: &str) -> Result<Option<String>, Error> {
-        let out = Self::run(&["find-generic-password", "-a", key, "-s", SERVICE, "-w"])?;
-        if out.status.code() == Some(NOT_FOUND) {
+        let out = Self::run(&[
+            "find-generic-password",
+            "-a",
+            key,
+            "-s",
+            SECRET.vault_service,
+            "-w",
+        ])?;
+        if out.status.code() == Some(SECRET.not_found) {
             return Ok(None);
         }
         if !out.status.success() {
@@ -168,7 +169,10 @@ impl SecretStore for SecurityStore {
     fn set(&self, key: &str, value: &str) -> Result<(), Error> {
         use std::io::Write;
         let hex: String = value.bytes().map(|b| format!("{b:02x}")).collect();
-        let command = format!("add-generic-password -U -a \"{key}\" -s \"{SERVICE}\" -w {hex}\n");
+        let command = format!(
+            "add-generic-password -U -a \"{key}\" -s \"{}\" -w {hex}\n",
+            SECRET.vault_service
+        );
         let mut child = std::process::Command::new("security")
             .arg("-i")
             .stdin(std::process::Stdio::piped())
@@ -187,8 +191,14 @@ impl SecretStore for SecurityStore {
     }
 
     fn delete(&self, key: &str) -> Result<(), Error> {
-        let out = Self::run(&["delete-generic-password", "-a", key, "-s", SERVICE])?;
-        if out.status.success() || out.status.code() == Some(NOT_FOUND) {
+        let out = Self::run(&[
+            "delete-generic-password",
+            "-a",
+            key,
+            "-s",
+            SECRET.vault_service,
+        ])?;
+        if out.status.success() || out.status.code() == Some(SECRET.not_found) {
             return Ok(());
         }
         Err(Error::Secret("Keychain delete failed".into()))
@@ -213,7 +223,7 @@ pub struct KeyringStore;
 #[cfg(not(target_os = "macos"))]
 impl KeyringStore {
     fn entry(key: &str) -> Result<keyring::Entry, Error> {
-        keyring::Entry::new(SERVICE, key).map_err(secret)
+        keyring::Entry::new(SECRET.vault_service, key).map_err(secret)
     }
 }
 
