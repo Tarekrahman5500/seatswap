@@ -20,7 +20,17 @@ Not affiliated with or endorsed by Anthropic.
 
 ## Use
 
-1. Install from [Releases](https://github.com/Tarekrahman5500/seatswap/releases), or build with `npx @tauri-apps/cli@2 build` (needs Rust and Node). The builds are not signed, so your OS will warn you. On macOS: open it once, then allow it in System Settings under Privacy & Security.
+### First open on macOS
+
+The app is not signed by Apple, so the first open shows **"seatswap" Not Opened**. This is expected.
+
+1. Press **Done**.
+2. Open **System Settings → Privacy & Security** and scroll to **Security**.
+3. Next to the message about seatswap, press **Open Anyway** and confirm with your password or Touch ID.
+
+This is needed once for each downloaded version.
+
+1. Install from [Releases](https://github.com/Tarekrahman5500/seatswap/releases), or build with `npx @tauri-apps/cli@2 build` (needs Rust and Node). The builds are not signed, so your OS will warn you.
 2. Open the app. Press **Import current login** to save the account you are using.
 3. Press **Add account** for each other account. To sign in from another browser profile, copy the link shown. **Cancel sign-in** stops it.
 4. Tick **Connect to Claude Code**. This adds a statusline and a hook to `~/.claude/settings.json`; unticking removes them.
