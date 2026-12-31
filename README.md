@@ -15,12 +15,12 @@ Not affiliated with or endorsed by Anthropic.
 | Platform | State |
 |---|---|
 | macOS (Apple silicon) | Tests pass; adding accounts, manual and automatic switching tried by hand. A real weekly limit not yet seen |
-| Windows | Never compiled or run |
-| Linux | Never compiled or run. Needs a Secret Service (GNOME Keyring or KWallet) and an AppIndicator-capable tray |
+| Windows | Builds in CI, never run |
+| Linux | Builds in CI, never run. Needs a Secret Service (GNOME Keyring or KWallet) and an AppIndicator-capable tray |
 
 ## Use
 
-1. Build: `npx @tauri-apps/cli@2 build` (needs Rust and Node). The builds are not signed, so your OS will warn you.
+1. Install from [Releases](https://github.com/Tarekrahman5500/seatswap/releases), or build with `npx @tauri-apps/cli@2 build` (needs Rust and Node). The builds are not signed, so your OS will warn you. On macOS: open it once, then allow it in System Settings under Privacy & Security.
 2. Open the app. Press **Import current login** to save the account you are using.
 3. Press **Add account** for each other account. To sign in from another browser profile, copy the link shown. **Cancel sign-in** stops it.
 4. Tick **Connect to Claude Code**. This adds a statusline and a hook to `~/.claude/settings.json`; unticking removes them.
