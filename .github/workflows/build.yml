@@ -31,12 +31,12 @@ jobs:
           name: installers-${{ runner.os }}
           if-no-files-found: error
           path: |
-            src-tauri/target/release/bundle/**/*.dmg
-            src-tauri/target/release/bundle/**/*.msi
-            src-tauri/target/release/bundle/**/*.exe
-            src-tauri/target/release/bundle/**/*.AppImage
-            src-tauri/target/release/bundle/**/*.deb
-            src-tauri/target/release/bundle/**/*.rpm
+            src-tauri/target/release/bundle/*/seatswap*.dmg
+            src-tauri/target/release/bundle/*/seatswap*.msi
+            src-tauri/target/release/bundle/*/seatswap*.exe
+            src-tauri/target/release/bundle/*/seatswap*.AppImage
+            src-tauri/target/release/bundle/*/seatswap*.deb
+            src-tauri/target/release/bundle/*/seatswap*.rpm
   # Only this job may write, and it runs no code from the repository.
   release:
     if: startsWith(github.ref, 'refs/tags/v')
