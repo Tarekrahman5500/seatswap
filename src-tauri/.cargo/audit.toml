@@ -1,4 +1,4 @@
 [advisories]
-# zbus 4.4.0 is in Cargo.lock through an optional feature that no platform builds.
-# Check with `cargo tree --target x86_64-unknown-linux-gnu`; drop this once it leaves the lock file.
-ignore = ["RUSTSEC-2026-0724"]
+# zbus 4.4.0 and zvariant 4.2.0 are in Cargo.lock through an optional feature that no platform builds.
+# Check with `cargo tree --target x86_64-unknown-linux-gnu`; drop these once they leave the lock file.
+ignore = ["RUSTSEC-2026-0724", "RUSTSEC-2026-0740", "RUSTSEC-2026-0741"]
