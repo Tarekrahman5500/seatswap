@@ -1,6 +1,6 @@
 # Claude account switcher: design
 
-Status: waiting for approval. Working name: `claude-switcher`.
+Status: waiting for approval. Working name: `seatswap`.
 
 ## Intent
 

@@ -1,7 +1,7 @@
 use super::*;
 use serde_json::json;
 
-const EXE: &str = "/opt/my apps/claude-switcher";
+const EXE: &str = "/opt/my apps/seatswap";
 
 fn original() -> Value {
     json!({

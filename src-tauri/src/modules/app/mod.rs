@@ -116,7 +116,7 @@ fn save(app: &App, state: &State) {
             .map_err(|e| e.to_string())
             .and_then(|json| write_atomic(&app.data.join(name), &json).map_err(|e| e.to_string()));
         if let Err(e) = written {
-            eprintln!("claude-switcher: could not save {name}: {e}");
+            eprintln!("seatswap: could not save {name}: {e}");
         }
     };
     write(DATA.state, serde_json::to_string(state));

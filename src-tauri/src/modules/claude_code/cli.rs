@@ -122,7 +122,7 @@ pub fn run(command: &str) {
         _ => record_failure(&stdin, &dir, now),
     };
     if let Err(e) = recorded {
-        eprintln!("claude-switcher: {e}");
+        eprintln!("seatswap: {e}");
     }
     if command != CLI.statusline {
         return;

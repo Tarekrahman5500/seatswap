@@ -16,8 +16,8 @@ pub struct AppConsts {
 }
 
 pub const APP: AppConsts = AppConsts {
-    id: "claude-switcher",
-    title: "Claude Switcher",
+    id: "seatswap",
+    title: "SeatSwap",
     window: "main",
     project_page: "https://github.com/Tarekrahman5500",
     keychain: cfg!(target_os = "macos"),
@@ -122,13 +122,13 @@ pub struct SecretConsts {
 
 pub const SECRET: SecretConsts = SecretConsts {
     login_service: "Claude Code-credentials",
-    vault_service: "claude-switcher-vault",
+    vault_service: "seatswap-vault",
     index: "index",
     part: 900,
     not_found: 44,
     #[cfg(target_os = "macos")]
     line_max: 4000,
-    temp_prefix: "claude-switcher-login-",
+    temp_prefix: "seatswap-login-",
 };
 
 pub struct SwitchingConsts {

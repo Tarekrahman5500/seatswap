@@ -1,4 +1,4 @@
-# Claude Switcher
+# SeatSwap
 
 A tray app for people with more than one Claude subscription account who use Claude Code. When the active account is close to its 5-hour or weekly limit, it swaps Claude Code's stored login to another account. Running sessions carry on without a restart.
 

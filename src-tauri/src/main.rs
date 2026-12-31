@@ -14,7 +14,7 @@ fn main() {
         return cli::run(&command);
     }
     if let Err(e) = app::run() {
-        eprintln!("claude-switcher failed to start: {e}");
+        eprintln!("seatswap failed to start: {e}");
         std::process::exit(1);
     }
 }

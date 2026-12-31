@@ -53,7 +53,7 @@ pub fn update(app: &AppHandle, accounts: &[AccountState], active: &str) {
     };
     match menu(app, accounts, active) {
         Ok(menu) => drop(tray.set_menu(Some(menu))),
-        Err(e) => eprintln!("claude-switcher: tray menu: {e}"),
+        Err(e) => eprintln!("seatswap: tray menu: {e}"),
     }
     let current = accounts.iter().find(|a| a.id == active);
     let tip = current.map_or_else(|| APP.title.into(), line);

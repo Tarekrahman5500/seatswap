@@ -1,4 +1,4 @@
-# Claude Switcher
+# SeatSwap
 
 A tray app (Tauri 2, Rust 2024, plain HTML/CSS/JS) that saves several Claude Code
 logins and switches between them when a usage limit is reached.
