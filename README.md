@@ -14,7 +14,7 @@ Not affiliated with or endorsed by Anthropic.
 
 | Platform | State |
 |---|---|
-| macOS (Apple silicon) | Tests pass; accounts added and switched by hand. Automatic switching not yet confirmed in real use |
+| macOS (Apple silicon) | Tests pass; adding accounts, manual and automatic switching tried by hand. A real weekly limit not yet seen |
 | Windows | Never compiled or run |
 | Linux | Never compiled or run. Needs a Secret Service (GNOME Keyring or KWallet) and an AppIndicator-capable tray |
 
